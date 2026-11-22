@@ -6,14 +6,14 @@ import tensorrt as trt
 ROOT = Path(__file__).resolve().parents[1]
 
 # Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "detect"
+TASK = "segment"
 MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
 MODEL_DIR = ROOT / "models/yolo26" / TASK
 
 
 ONNX_PATH = MODEL_DIR / f"{MODEL_NAME}.onnx"
 
-PRECISION = "fp16"
+PRECISION = "fp32"
 ENGINE_PATH = MODEL_DIR / f"{MODEL_NAME}_{PRECISION}.engine"
 
 WORKSPACE_BYTES = 1024*1024*1024

@@ -8,13 +8,13 @@ from ultralytics import YOLO
 ROOT = Path(__file__).resolve().parents[1]
 
 # Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "detect"
+TASK = "segment"
 MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
 MODEL_DIR = ROOT / "models/yolo26" / TASK
 
 MODEL_PATH = MODEL_DIR / f"{MODEL_NAME}.pt"
 IMAGE_PATH = ROOT / "data" / "samples" / "bus.jpg"
-OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "smoke_test"
+OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "inference" / "smoke_test"
 
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
