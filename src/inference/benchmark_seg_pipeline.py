@@ -50,7 +50,7 @@ def worker(precision, repeat):
     images = [cv2.imread(str(path)) for path in paths]
     if any(image is None for image in images):
         raise RuntimeError("Nu putem citi toate imaginile.")
-    pipeline = SegmentationPipeline(precision)
+    pipeline = SegmentationPipeline(precision, preprocessing="torch")
     for i in range(WARMUP):
         pipeline.run(images[i % len(images)])
     torch.cuda.reset_peak_memory_stats(0)

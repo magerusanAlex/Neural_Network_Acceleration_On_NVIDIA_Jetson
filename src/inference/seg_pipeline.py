@@ -16,17 +16,25 @@ from preprocessing_seg_gpu import preprocess_gpu
 from postprocessing_seg import postprocess_seg_gpu
 
 PRECISION = "fp32"
+PREPROCESSING = "fused"  # "torch" păstrează implementarea inițială
 
 
 class SegmentationPipeline:
     """Un motor, un stream și buffere de ieșire reutilizate între cadre."""
-    def __init__(self, precision):
+    def __init__(self, precision, preprocessing="torch"):
         if precision not in {"fp32", "fp16"}:
             raise ValueError("Precizia trebuie să fie fp32 sau fp16.")
         if not torch.cuda.is_available():
             raise RuntimeError("CUDA nu este disponibilă.")
         torch.cuda.set_device(0)
         torch.backends.cuda.matmul.allow_tf32 = False
+        if preprocessing not in {"torch", "fused"}:
+            raise ValueError("Preprocesarea trebuie să fie torch sau fused.")
+        self.preprocess = preprocess_gpu
+        if preprocessing == "fused":
+            from preprocessing_seg_fused import preprocess_fused
+            self.preprocess = preprocess_fused
+        self.preprocessing = preprocessing
         self.precision = precision
         self.path = ROOT / f"models/yolo26/segment/yolo26n-seg_{precision}.engine"
         self.logger = trt.Logger(trt.Logger.WARNING)
@@ -74,7 +82,7 @@ class SegmentationPipeline:
         start = time.perf_counter()
         with torch.cuda.stream(self.stream):
             self.events[0].record()
-            tensor, geometry = preprocess_gpu(image)
+            tensor, geometry = self.preprocess(image)
             self.events[1].record()
             if not self.context.set_tensor_address(self.input_name, tensor.data_ptr()):
                 raise RuntimeError("Nu putem lega intrarea.")
@@ -101,23 +109,24 @@ def main():
     image = cv2.imread(str(IMAGE_PATH))
     if image is None:
         raise FileNotFoundError(IMAGE_PATH)
-    pipeline = SegmentationPipeline(PRECISION)
+    pipeline = SegmentationPipeline(PRECISION, preprocessing=PREPROCESSING)
     for _ in range(20):
         pipeline.run(image)
     boxes, masks, _, timing = pipeline.run(image)
     names = YAML.load(ULTRALYTICS_ROOT / "cfg/datasets/coco.yaml")["names"]
     result = Results(image, path=str(IMAGE_PATH), names=names,
                      boxes=boxes.cpu(), masks=masks.cpu())
-    folder = ROOT / "results/yolo26/segment/pipeline" / PRECISION
+    folder = ROOT / "results/yolo26/segment/pipeline" / f"{PRECISION}_{PREPROCESSING}"
     folder.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(folder / "image.jpg"), result.plot()):
         raise RuntimeError("Nu putem salva imaginea.")
-    report = {"precision": PRECISION, "engine": str(pipeline.path),
+    report = {"precision": PRECISION, "preprocessing": PREPROCESSING, "engine": str(pipeline.path),
               "timing_single_frame": timing, "boxes_xyxy_score_class": boxes.cpu().tolist()}
     (folder / "image.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Motor: {pipeline.path.name}; detecții: {len(boxes)}")
     print(f"Imagine: {folder / 'image.jpg'}")
-    print("Pentru performanță folosește benchmark_seg_pipeline.py, nu un singur cadru.")
+    print("Pentru comparația kernelului folosește benchmark_seg_cuda_preprocessing.py.")
+    print("benchmark_seg_pipeline.py păstrează referința FP32/FP16 cu preprocesare PyTorch.")
 
 
 if __name__ == "__main__":
