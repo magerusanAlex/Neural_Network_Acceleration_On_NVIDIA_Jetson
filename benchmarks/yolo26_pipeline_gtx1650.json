@@ -1,0 +1,71 @@
+{
+  "scope": "Batch 1, serialized GPU pipeline with H2D; excludes decode, D2H, drawing and saving",
+  "timing": "wall time includes synchronization; CUDA event stage times include stream idle gaps",
+  "memory_scope": "PyTorch peaks exclude TensorRT allocations; TRT context excludes weights/CUDA context. RSS sampled, includes preloaded images. Do not sum as total VRAM.",
+  "frames": 150,
+  "repeats": 3,
+  "warmup": 30,
+  "summary": {
+    "fp32": {
+      "pipeline_mean_ms_median_of_runs": 11.676911334119117,
+      "pipeline_fps_from_median_latency": 85.63908480473513,
+      "run_mean_latency_range_ms": [
+        11.453232000155063,
+        11.691762667226916
+      ],
+      "inference_stream_mean_ms_median_of_runs": 7.205509545008342,
+      "memory": {
+        "engine_file_mib": 15.374881744384766,
+        "trt_context_device_mib": 21.00244140625,
+        "torch_peak_allocated_mib": 100.20751953125,
+        "torch_peak_reserved_mib": 176.0,
+        "process_rss_sampled_peak_mib": 1428.6640625
+      }
+    },
+    "fp16": {
+      "pipeline_mean_ms_median_of_runs": 9.638151333589727,
+      "pipeline_fps_from_median_latency": 103.7543368420581,
+      "run_mean_latency_range_ms": [
+        9.628320667155398,
+        10.397943999463072
+      ],
+      "inference_stream_mean_ms_median_of_runs": 5.316533972422282,
+      "memory": {
+        "engine_file_mib": 8.985240936279297,
+        "trt_context_device_mib": 18.19482421875,
+        "torch_peak_allocated_mib": 100.20703125,
+        "torch_peak_reserved_mib": 176.0,
+        "process_rss_sampled_peak_mib": 1412.765625
+      }
+    }
+  },
+  "pipeline_speedup_fp16_over_fp32": 1.211530191835041,
+  "consistency": {
+    "fp32_detections": 1733,
+    "fp16_detections": 1733,
+    "matched_pairs": 1726,
+    "fp32_unmatched": 7,
+    "fp16_unmatched": 7,
+    "frames_with_unmatched": 13,
+    "mask_iou_mean": 0.995529930777189,
+    "mask_iou_min": 0.7654900024685263,
+    "box_iou_min": 0.7466135621070862,
+    "score_difference_max": 0.012858778238296509
+  },
+  "environment": {
+    "gpu": "NVIDIA GeForce GTX 1650",
+    "torch": "2.6.0+cu124",
+    "tensorrt": "10.13.3.9",
+    "python": "3.11.9",
+    "platform": "Windows-10-10.0.26300-SP0"
+  },
+  "engine_sha256": {
+    "fp32": "2ad542bc7ae6bdccbd0fa50cca3a87f144f6132d26e8cb53dfd2ca0b37889413",
+    "fp16": "9037a6d531499467efd96c0e3b30c536aafa061fb6fce0f20a31e499f2942974"
+  },
+  "evaluation_status": {
+    "ground_truth_accuracy": "pending",
+    "segmentation_mask_metrics": "consistency against FP32, not ground truth",
+    "target_jetson": "pending"
+  }
+}
