@@ -47,3 +47,62 @@ def postprocess_seg(outputs, original_shape):
     masks = masks[keep].numpy().astype(bool)
 
     return boxes, masks
+
+@torch.inference_mode()
+def postprocess_seg_gpu(outputs, original_shape):
+    """Postprocesare pe CUDA; chenarele și măștile rămân pe GPU."""
+    import torch.nn.functional as F
+    from torchvision.ops import nms as cuda_nms
+
+    prediction = outputs["output0"]
+    prototypes = outputs["output1"]
+    if not isinstance(prediction, torch.Tensor) or not prediction.is_cuda:
+        raise ValueError("Ieșirile TensorRT trebuie să fie tensori CUDA.")
+    if prototypes.device != prediction.device:
+        raise ValueError("Ieșirile trebuie să fie pe același dispozitiv CUDA.")
+    if tuple(prediction.shape) != (1, 116, 8400):
+        raise ValueError(f"Formă neașteptată: {tuple(prediction.shape)}")
+    if tuple(prototypes.shape) != (1, 32, 160, 160):
+        raise ValueError(f"Formă neașteptată: {tuple(prototypes.shape)}")
+
+    candidates = prediction[0].transpose(0, 1)
+    scores, classes = candidates[:, 4:84].max(dim=1)
+    selected = scores > 0.25
+    candidates = candidates[selected].float()
+    scores = scores[selected].float()
+    classes = classes[selected]
+
+    if candidates.shape[0] == 0:
+        return (
+            torch.empty((0, 6), device=prediction.device),
+            torch.empty((0, 640, 640), dtype=torch.bool, device=prediction.device),
+        )
+
+    # xywh -> xyxy, fără să modificăm ieșirea TensorRT.
+    boxes = torch.empty_like(candidates[:, :4])
+    boxes[:, :2] = candidates[:, :2] - candidates[:, 2:4] / 2
+    boxes[:, 2:] = candidates[:, :2] + candidates[:, 2:4] / 2
+
+    # Deplasarea pe clasă împiedică suprimarea între clase diferite.
+    nms_boxes = boxes + classes[:, None].float() * 7680
+    indices = cuda_nms(nms_boxes, scores, 0.7)[:300]
+    boxes = boxes[indices]
+    scores = scores[indices]
+    classes = classes[indices]
+    coefficients = candidates[indices, 84:]
+
+    # Reconstrucție pe GPU: coeficienți @ prototipuri, interpolare,
+    # binarizare și decupare la chenar, în ordinea referinței instalate.
+    logits = coefficients @ prototypes[0].float().reshape(32, -1)
+    logits = logits.reshape(-1, 160, 160)
+    logits = F.interpolate(
+        logits[None], size=(640, 640), mode="bilinear", align_corners=False
+    )[0]
+    masks = ops.crop_mask((logits > 0).to(torch.uint8), boxes)
+    boxes = ops.scale_boxes((640, 640), boxes, original_shape)
+
+    keep = masks.amax(dim=(-2, -1)) > 0
+    detections = torch.cat(
+        (boxes, scores[:, None], classes[:, None].float()), dim=1
+    )
+    return detections[keep], masks[keep].bool()

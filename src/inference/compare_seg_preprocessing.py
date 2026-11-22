@@ -20,8 +20,8 @@ ENGINE_PATH = (
 )
 
 
-def run_engine(engine, context, tensor):
-    """Rulează motorul static FP32 și întoarce ieșirile pe CPU."""
+def run_engine(engine, context, tensor, return_cpu=True):
+    """Rulează motorul FP32; opțional păstrează ieșirile pe GPU."""
     if tensor.device != torch.device("cuda:0"):
         raise ValueError("Intrarea trebuie să fie pe cuda:0.")
 
@@ -75,6 +75,9 @@ def run_engine(engine, context, tensor):
         raise RuntimeError("Inferența TensorRT a eșuat.")
 
     stream.synchronize()
+
+    if not return_cpu:
+        return outputs
 
     return {
         name: output.cpu().numpy()
