@@ -25,7 +25,7 @@ def _bind(library, name, arguments, result=ct.c_int):
 
 
 class _Kernel:
-    def __init__(self, device):
+    def __init__(self, device, source=SOURCE, name=b"letterbox_rgb_chw"):
         torch.cuda.set_device(device)
         torch.empty(1, device=f"cuda:{device}")  # initialize the PyTorch CUDA context
         libdir = Path(torch.__file__).parent / "lib"
@@ -56,7 +56,7 @@ class _Kernel:
         get_ptx = _bind(self.nvrtc, "nvrtcGetPTX", [vp, vp])
         destroy = _bind(self.nvrtc, "nvrtcDestroyProgram", [pp])
         program = vp()
-        self.check_nv(create(ct.byref(program), SOURCE.read_bytes(), SOURCE.name.encode(), 0, None, None))
+        self.check_nv(create(ct.byref(program), source.read_bytes(), source.name.encode(), 0, None, None))
         try:
             major, minor = torch.cuda.get_device_capability(device)
             # Fără fast-math; evităm fuziunea FMA pentru a limita schimbarea rotunjirii.
@@ -84,7 +84,7 @@ class _Kernel:
         self.module = vp()
         self.function = vp()
         self.check_driver(load(ct.byref(self.module), ptx))
-        self.check_driver(get_function(ct.byref(self.function), self.module, b"letterbox_rgb_chw"))
+        self.check_driver(get_function(ct.byref(self.function), self.module, name))
 
     def check_nv(self, status):
         if status:

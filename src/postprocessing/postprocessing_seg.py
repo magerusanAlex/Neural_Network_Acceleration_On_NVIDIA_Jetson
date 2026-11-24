@@ -49,10 +49,12 @@ def postprocess_seg(outputs, original_shape):
     return boxes, masks
 
 @torch.inference_mode()
-def postprocess_seg_gpu(outputs, original_shape):
+def postprocess_seg_gpu(outputs, original_shape, implementation="torch"):
     """Postprocesare pe CUDA; chenarele și măștile rămân pe GPU."""
     import torch.nn.functional as F
     from torchvision.ops import nms as cuda_nms
+    if implementation not in {"torch", "fused"}:
+        raise ValueError("Postprocesare necunoscuta.")
 
     prediction = outputs["output0"]
     prototypes = outputs["output1"]
@@ -95,10 +97,14 @@ def postprocess_seg_gpu(outputs, original_shape):
     # binarizare și decupare la chenar, în ordinea referinței instalate.
     logits = coefficients @ prototypes[0].float().reshape(32, -1)
     logits = logits.reshape(-1, 160, 160)
-    logits = F.interpolate(
-        logits[None], size=(640, 640), mode="bilinear", align_corners=False
-    )[0]
-    masks = ops.crop_mask((logits > 0).to(torch.uint8), boxes)
+    if implementation == "fused":
+        from postprocessing_seg_fused import resize_threshold_crop
+        masks = resize_threshold_crop(logits, boxes)
+    else:
+        logits = F.interpolate(
+            logits[None], size=(640, 640), mode="bilinear", align_corners=False
+        )[0]
+        masks = ops.crop_mask((logits > 0).to(torch.uint8), boxes)
     boxes = ops.scale_boxes((640, 640), boxes, original_shape)
 
     keep = masks.amax(dim=(-2, -1)) > 0

@@ -9,15 +9,17 @@ import torch
 import tensorrt as trt
 
 from compare_seg_preprocessing import (
-    ROOT, ENGINE_PATH, IMAGE_PATH, preprocess_cpu, run_engine,
+    ROOT, IMAGE_PATH, preprocess_cpu, run_engine,
     compare_instances, save_mask_comparison,
 )
 from postprocessing_seg import postprocess_seg, postprocess_seg_gpu
+from seg_pipeline import ENGINE_DIR, RESULTS_DIR
+ENGINE_PATH = ENGINE_DIR / "yolo26n-seg_fp32.engine"
 
 FRAMES_DIR = ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
 SEQUENCE_ID = "video-RMxN6a4CcCeLGu4tA"
 MAX_FRAMES = 150
-OUTPUT_DIR = ROOT / "results/yolo26/segment/postprocessing/fp32"
+OUTPUT_DIR = RESULTS_DIR / "postprocessing/fp32_fused"
 
 
 @torch.inference_mode()
@@ -66,7 +68,7 @@ def main():
                 tensor = torch.from_numpy(array).to("cuda:0")
                 outputs = run_engine(engine, context, tensor, return_cpu=False)
                 gpu_boxes_tensor, gpu_masks_tensor = postprocess_seg_gpu(
-                    outputs, image.shape[:2]
+                    outputs, image.shape[:2], implementation="fused"
                 )
                 if not gpu_boxes_tensor.is_cuda or not gpu_masks_tensor.is_cuda:
                     raise RuntimeError("Postprocesarea nu a rămas pe CUDA.")

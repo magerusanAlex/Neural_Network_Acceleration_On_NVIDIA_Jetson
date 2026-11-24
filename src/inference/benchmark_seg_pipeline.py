@@ -13,10 +13,12 @@ import psutil
 import torch
 import tensorrt as trt
 
-from seg_pipeline import ROOT, SegmentationPipeline
+from seg_pipeline import ROOT, RESULTS_DIR, SegmentationPipeline
 from compare_seg_preprocessing import compare_instances
 
-OUTPUT_DIR = ROOT / "results/yolo26/segment/benchmark"
+PREPROCESSING = "fused"
+POSTPROCESSING = "fused"
+OUTPUT_DIR = RESULTS_DIR / "benchmark" / f"pre_{PREPROCESSING}_post_{POSTPROCESSING}"
 FRAMES_DIR = ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
 SEQUENCE_ID = "video-RMxN6a4CcCeLGu4tA"
 MAX_FRAMES = 150
@@ -50,7 +52,7 @@ def worker(precision, repeat):
     images = [cv2.imread(str(path)) for path in paths]
     if any(image is None for image in images):
         raise RuntimeError("Nu putem citi toate imaginile.")
-    pipeline = SegmentationPipeline(precision, preprocessing="torch")
+    pipeline = SegmentationPipeline(precision, preprocessing=PREPROCESSING, postprocessing=POSTPROCESSING)
     for i in range(WARMUP):
         pipeline.run(images[i % len(images)])
     torch.cuda.reset_peak_memory_stats(0)
@@ -69,7 +71,7 @@ def worker(precision, repeat):
         timings[key] = {"mean": float(values.mean()), "median": float(np.median(values)),
                         "p95": float(np.percentile(values, 95))}
     report = {
-        "precision": precision, "repeat": repeat, "frames": len(paths),
+        "precision": precision, "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING, "repeat": repeat, "frames": len(paths),
         "warmup": WARMUP, "timings_ms": timings,
         "pipeline_fps": 1000 / timings["pipeline_wall_ms"]["mean"],
         "memory": {
@@ -171,6 +173,7 @@ def main():
         "timing": "wall time includes synchronization; CUDA event stage times include stream idle gaps",
         "memory_scope": "PyTorch peaks exclude TensorRT allocations; TRT context excludes weights/CUDA context. RSS sampled, includes preloaded images. Do not sum as total VRAM.",
         "frames": MAX_FRAMES, "repeats": REPEATS, "warmup": WARMUP,
+        "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING,
         "summary": summary, "pipeline_speedup_fp16_over_fp32": speedup,
         "consistency": quality,
     }

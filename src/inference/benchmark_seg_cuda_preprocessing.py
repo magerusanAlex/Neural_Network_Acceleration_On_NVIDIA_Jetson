@@ -9,13 +9,13 @@ import cv2
 import numpy as np
 import torch
 
-from seg_pipeline import ROOT, SegmentationPipeline
+from seg_pipeline import ROOT, RESULTS_DIR, SegmentationPipeline
 from benchmark_seg_pipeline import get_frames
 from compare_seg_preprocessing import compare_instances, save_mask_comparison
 from preprocessing_seg_gpu import preprocess_gpu
 from preprocessing_seg_fused import preprocess_fused, SOURCE
 
-OUTPUT_DIR = ROOT / "results/yolo26/segment/cuda_optimization/preprocessing"
+OUTPUT_DIR = RESULTS_DIR / "cuda_optimization/preprocessing"
 WARMUP = 30
 REPEATS = 3
 

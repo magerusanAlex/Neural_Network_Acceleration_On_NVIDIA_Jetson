@@ -1,14 +1,22 @@
 """Aplicație YOLO26n-seg: preprocesare CUDA -> TensorRT -> postprocesare CUDA."""
 from pathlib import Path
 import json
+import os
 import sys
 import time
+from functools import partial
 
 import cv2
 import torch
 import tensorrt as trt
 
 ROOT = Path(__file__).resolve().parents[2]
+PLATFORM_TAG = "windows" if os.name == "nt" else ("wsl" if os.environ.get("WSL_DISTRO_NAME") else "linux")
+ENGINE_DIR = ROOT / "models/yolo26/segment"
+RESULTS_DIR = ROOT / "results/yolo26/segment"
+if PLATFORM_TAG != "windows":
+    ENGINE_DIR = ENGINE_DIR / PLATFORM_TAG
+    RESULTS_DIR = RESULTS_DIR / PLATFORM_TAG
 sys.path.insert(0, str(ROOT / "src/preprocessing"))
 sys.path.insert(0, str(ROOT / "src/postprocessing"))
 from preprocessing_seg_cpu import IMAGE_PATH
@@ -16,12 +24,13 @@ from preprocessing_seg_gpu import preprocess_gpu
 from postprocessing_seg import postprocess_seg_gpu
 
 PRECISION = "fp32"
+POSTPROCESSING = "fused"
 PREPROCESSING = "fused"  # "torch" păstrează implementarea inițială
 
 
 class SegmentationPipeline:
     """Un motor, un stream și buffere de ieșire reutilizate între cadre."""
-    def __init__(self, precision, preprocessing="torch"):
+    def __init__(self, precision, preprocessing="torch", postprocessing="torch"):
         if precision not in {"fp32", "fp16"}:
             raise ValueError("Precizia trebuie să fie fp32 sau fp16.")
         if not torch.cuda.is_available():
@@ -34,9 +43,13 @@ class SegmentationPipeline:
         if preprocessing == "fused":
             from preprocessing_seg_fused import preprocess_fused
             self.preprocess = preprocess_fused
+        if postprocessing not in {"torch", "fused"}:
+            raise ValueError("Postprocesare necunoscuta.")
+        self.postprocess = partial(postprocess_seg_gpu, implementation=postprocessing)
+        self.postprocessing = postprocessing
         self.preprocessing = preprocessing
         self.precision = precision
-        self.path = ROOT / f"models/yolo26/segment/yolo26n-seg_{precision}.engine"
+        self.path = ENGINE_DIR / f"yolo26n-seg_{precision}.engine"
         self.logger = trt.Logger(trt.Logger.WARNING)
         self.runtime = trt.Runtime(self.logger)
         self.engine = self.runtime.deserialize_cuda_engine(self.path.read_bytes())
@@ -89,7 +102,7 @@ class SegmentationPipeline:
             if not self.context.execute_async_v3(stream_handle=self.stream.cuda_stream):
                 raise RuntimeError("Inferența a eșuat.")
             self.events[2].record()
-            boxes, masks = postprocess_seg_gpu(self.outputs, image.shape[:2])
+            boxes, masks = self.postprocess(self.outputs, image.shape[:2])
             self.events[3].record()
         self.stream.synchronize()
         wall_ms = (time.perf_counter() - start) * 1000
@@ -109,24 +122,24 @@ def main():
     image = cv2.imread(str(IMAGE_PATH))
     if image is None:
         raise FileNotFoundError(IMAGE_PATH)
-    pipeline = SegmentationPipeline(PRECISION, preprocessing=PREPROCESSING)
+    pipeline = SegmentationPipeline(PRECISION, preprocessing=PREPROCESSING, postprocessing=POSTPROCESSING)
     for _ in range(20):
         pipeline.run(image)
     boxes, masks, _, timing = pipeline.run(image)
     names = YAML.load(ULTRALYTICS_ROOT / "cfg/datasets/coco.yaml")["names"]
     result = Results(image, path=str(IMAGE_PATH), names=names,
                      boxes=boxes.cpu(), masks=masks.cpu())
-    folder = ROOT / "results/yolo26/segment/pipeline" / f"{PRECISION}_{PREPROCESSING}"
+    folder = RESULTS_DIR / "pipeline" / f"{PRECISION}_pre_{PREPROCESSING}_post_{POSTPROCESSING}"
     folder.mkdir(parents=True, exist_ok=True)
     if not cv2.imwrite(str(folder / "image.jpg"), result.plot()):
         raise RuntimeError("Nu putem salva imaginea.")
-    report = {"precision": PRECISION, "preprocessing": PREPROCESSING, "engine": str(pipeline.path),
+    report = {"precision": PRECISION, "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING, "engine": str(pipeline.path),
               "timing_single_frame": timing, "boxes_xyxy_score_class": boxes.cpu().tolist()}
     (folder / "image.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Motor: {pipeline.path.name}; detecții: {len(boxes)}")
     print(f"Imagine: {folder / 'image.jpg'}")
     print("Pentru comparația kernelului folosește benchmark_seg_cuda_preprocessing.py.")
-    print("benchmark_seg_pipeline.py păstrează referința FP32/FP16 cu preprocesare PyTorch.")
+    print("benchmark_seg_pipeline.py compara FP32/FP16 cu ambele kerneluri proprii activate.")
 
 
 if __name__ == "__main__":
