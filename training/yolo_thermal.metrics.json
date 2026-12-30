@@ -1,0 +1,90 @@
+{
+  "masks_test": {
+    "images": 14,
+    "objects": 96,
+    "mAP50": 0.47961211058467434,
+    "mAP50_95": 0.22497873402665408
+  },
+  "independent_boxes": {
+    "frames": 80,
+    "conf": 0.25,
+    "match_iou": 0.5,
+    "nms_iou": 0.7,
+    "thermal": {
+      "model": "yolo_thermal.pt",
+      "per_class": {
+        "bicycle": {
+          "tp": 0,
+          "fp": 11,
+          "fn": 0
+        },
+        "car": {
+          "tp": 168,
+          "fp": 36,
+          "fn": 311
+        },
+        "motorcycle": {
+          "tp": 2,
+          "fp": 6,
+          "fn": 27
+        },
+        "person": {
+          "tp": 95,
+          "fp": 50,
+          "fn": 83
+        },
+        "traffic light": {
+          "tp": 4,
+          "fp": 20,
+          "fn": 89
+        }
+      },
+      "total": {
+        "tp": 269,
+        "fp": 123,
+        "fn": 510
+      },
+      "precision": 0.6862244897959183,
+      "recall": 0.3453145057766367,
+      "f1": 0.4594363791631085
+    },
+    "reference": {
+      "model": "best.pt",
+      "per_class": {
+        "bicycle": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 0
+        },
+        "car": {
+          "tp": 174,
+          "fp": 61,
+          "fn": 305
+        },
+        "motorcycle": {
+          "tp": 2,
+          "fp": 3,
+          "fn": 27
+        },
+        "person": {
+          "tp": 81,
+          "fp": 16,
+          "fn": 97
+        },
+        "traffic light": {
+          "tp": 0,
+          "fp": 8,
+          "fn": 93
+        }
+      },
+      "total": {
+        "tp": 257,
+        "fp": 88,
+        "fn": 522
+      },
+      "precision": 0.744927536231884,
+      "recall": 0.3299101412066752,
+      "f1": 0.45729537366548045
+    }
+  }
+}
