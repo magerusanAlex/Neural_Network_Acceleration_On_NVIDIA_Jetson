@@ -15,9 +15,9 @@ from preprocessing_seg_cpu import IMAGE_PATH, preprocess_cpu
 from preprocessing_seg_gpu import preprocess_gpu
 from postprocessing_seg import postprocess_seg
 
-ENGINE_PATH = (
-    ROOT / "models/yolo26/segment/yolo26n-seg_fp32.engine"
-)
+from seg_pipeline import ENGINE_DIR
+
+ENGINE_PATH = ENGINE_DIR / "yolo26n-seg_fp32.engine"
 
 
 def run_engine(engine, context, tensor, return_cpu=True):

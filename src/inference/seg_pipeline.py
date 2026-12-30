@@ -1,4 +1,5 @@
 """Aplicație YOLO26n-seg: preprocesare CUDA -> TensorRT -> postprocesare CUDA."""
+import argparse
 from pathlib import Path
 import json
 import os
@@ -115,7 +116,7 @@ class SegmentationPipeline:
         return boxes, masks, geometry, timing
 
 
-def main():
+def main(output_dir=None):
     from ultralytics.engine.results import Results
     from ultralytics.utils import YAML, ROOT as ULTRALYTICS_ROOT
 
@@ -129,18 +130,25 @@ def main():
     names = YAML.load(ULTRALYTICS_ROOT / "cfg/datasets/coco.yaml")["names"]
     result = Results(image, path=str(IMAGE_PATH), names=names,
                      boxes=boxes.cpu(), masks=masks.cpu())
-    folder = RESULTS_DIR / "pipeline" / f"{PRECISION}_pre_{PREPROCESSING}_post_{POSTPROCESSING}"
+    if output_dir is None:
+        output_dir = RESULTS_DIR / "pipeline" / f"{PRECISION}_pre_{PREPROCESSING}_post_{POSTPROCESSING}"
+    folder = output_dir.expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(folder / "image.jpg"), result.plot()):
-        raise RuntimeError("Nu putem salva imaginea.")
+    image_path = folder / "image.jpg"
+    encoded, buffer = cv2.imencode(".jpg", result.plot())
+    if not encoded:
+        raise RuntimeError(f"OpenCV nu a putut codifica imaginea JPEG pentru {image_path}.")
+    image_path.write_bytes(buffer.tobytes())
     report = {"precision": PRECISION, "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING, "engine": str(pipeline.path),
               "timing_single_frame": timing, "boxes_xyxy_score_class": boxes.cpu().tolist()}
     (folder / "image.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Motor: {pipeline.path.name}; detecții: {len(boxes)}")
-    print(f"Imagine: {folder / 'image.jpg'}")
+    print(f"Imagine: {image_path}")
     print("Pentru comparația kernelului folosește benchmark_seg_cuda_preprocessing.py.")
     print("benchmark_seg_pipeline.py compara FP32/FP16 cu ambele kerneluri proprii activate.")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Ruleaza segmentarea pe fotografia de test.")
+    parser.add_argument("--output-dir", type=Path, help="Director pentru image.jpg si image.json.")
+    main(parser.parse_args().output_dir)

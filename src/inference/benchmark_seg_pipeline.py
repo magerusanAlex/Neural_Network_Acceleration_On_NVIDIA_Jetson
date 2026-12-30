@@ -1,13 +1,15 @@
 """Măsoară YOLO26n-seg TensorRT FP32/FP16 și, opțional, referința PyTorch."""
 import argparse
-import hashlib
 import json
+import os
 import platform
 import re
 import subprocess
 import sys
 import time
+import traceback
 from contextlib import redirect_stdout
+from datetime import datetime
 from pathlib import Path
 
 import cv2
@@ -15,7 +17,10 @@ import numpy as np
 import psutil
 import torch
 import tensorrt as trt
+import ultralytics
 
+from benchmark_results import (Progress, atomic_file, export_results, output_lock,
+                               read_prediction, save_json, sha256)
 from seg_pipeline import ENGINE_DIR, PLATFORM_TAG, ROOT, RESULTS_DIR, SegmentationPipeline
 from compare_seg_preprocessing import compare_instances
 
@@ -23,9 +28,8 @@ PREPROCESSING = "fused"
 POSTPROCESSING = "fused"
 OUTPUT_DIR = RESULTS_DIR / "benchmark" / f"pre_{PREPROCESSING}_post_{POSTPROCESSING}"
 USB_FRAMES = ROOT / "data/video"
-PACKED = USB_FRAMES.is_dir()
-FRAMES_DIR = USB_FRAMES if PACKED else ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
-SEQUENCE_ID = "video-msNEBxJE5PPDqenBM" if PACKED else "video-RMxN6a4CcCeLGu4tA"
+FRAMES_DIR = USB_FRAMES if USB_FRAMES.is_dir() else ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
+SEQUENCE_ID = "video-msNEBxJE5PPDqenBM"
 MAX_FRAMES = 150
 WARMUP = 30
 REPEATS = 3
@@ -52,17 +56,15 @@ def get_frames(folder=FRAMES_DIR, sequence=SEQUENCE_ID, limit=MAX_FRAMES):
     return [path for _, path in selected]
 
 
-def save_json(path, data):
-    path.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False),
-                    encoding="utf-8")
-
-
 class PyTorchReference:
     def __init__(self):
         from ultralytics import YOLO
 
         self.path = WEIGHTS
         self.model = YOLO(str(self.path), task="segment")
+        # Aceeasi iesire raw ca in exportul ONNX, inclusiv pe versiuni mai vechi.
+        if hasattr(self.model.model, "end2end"):
+            self.model.model.end2end = False
 
     def run(self, image):
         start = time.perf_counter()
@@ -83,14 +85,18 @@ def worker(backend, repeat, paths, output_dir, warmup):
     torch.cuda.set_device(0)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    images = [cv2.imread(str(path)) for path in paths]
-    if any(image is None for image in images):
-        raise RuntimeError("Nu putem citi toate imaginile.")
+    images = []
+    for path in paths:
+        image = cv2.imread(str(path))
+        if image is None:
+            raise RuntimeError(f"OpenCV nu poate deschide {path}")
+        images.append(image)
     if backend == "pytorch":
         pipeline = PyTorchReference()
     else:
         pipeline = SegmentationPipeline(backend, preprocessing=PREPROCESSING,
                                         postprocessing=POSTPROCESSING)
+    print(f"Incalzire: {warmup} cadre. Masurare: {len(images)} cadre.", flush=True)
     for i in range(warmup):
         pipeline.run(images[i % len(images)])
     if backend == "pytorch":
@@ -129,7 +135,7 @@ def worker(backend, repeat, paths, output_dir, warmup):
         "environment": {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__,
                         "tensorrt": trt.__version__, "python": platform.python_version(),
                         "platform": platform.platform()},
-        "artifact_sha256": hashlib.sha256(pipeline.path.read_bytes()).hexdigest(),
+        "artifact_sha256": sha256(pipeline.path),
         "frame_names": [path.name for path in paths], "samples_ms": rows,
     }
     folder = output_dir / backend
@@ -138,6 +144,7 @@ def worker(backend, repeat, paths, output_dir, warmup):
     if repeat == 1:
         quality = folder / "predictions"
         quality.mkdir(exist_ok=True)
+        print(f"Salvez {len(images)} predictii pentru {backend}...", flush=True)
         for index, image in enumerate(images):
             boxes, masks, _, _ = pipeline.run(image)
             if masks is None:
@@ -148,10 +155,10 @@ def worker(backend, repeat, paths, output_dir, warmup):
                 mask_array = masks.cpu().numpy().astype(bool, copy=False)
             if mask_array.shape != (len(boxes), 640, 640):
                 raise RuntimeError(f"{backend}: forma mastilor nu corespunde intrarii 640x640.")
-            np.savez_compressed(quality / f"frame_{index:04d}.npz",
-                                boxes=boxes.cpu().numpy(),
-                                masks=np.packbits(mask_array),
-                                mask_shape=np.array(mask_array.shape))
+            with atomic_file(quality / f"frame_{index:04d}.npz") as stream:
+                np.savez_compressed(stream, boxes=boxes.cpu().numpy(),
+                                    masks=np.packbits(mask_array),
+                                    mask_shape=np.array(mask_array.shape))
     print(f"{backend} run {repeat}: {report['pipeline_fps']:.2f} FPS, "
           f"{timings['pipeline_wall_ms']['mean']:.3f} ms", flush=True)
 
@@ -163,10 +170,7 @@ def compare_quality(paths, output_dir, reference, candidate, file_stem):
             results = []
             for backend in (reference, candidate):
                 file = output_dir / backend / "predictions" / f"frame_{index:04d}.npz"
-                with np.load(file) as data:
-                    shape = tuple(int(x) for x in data["mask_shape"])
-                    masks = np.unpackbits(data["masks"], count=int(np.prod(shape)))
-                    results.append((data["boxes"], masks.reshape(shape).astype(bool)))
+                results.append(read_prediction(file))
             with redirect_stdout(log):
                 print(path.name)
                 row = compare_instances(*results[0], *results[1])
@@ -219,35 +223,81 @@ def summarize_runs(output_dir, backend, repeats):
     return summary, runs[0]["environment"]
 
 
-def main(args, paths, output_dir):
-    backends = ("fp32", "fp16", "pytorch") if args.with_pytorch else ("fp32", "fp16")
-    artifacts = [ONNX, *(ENGINE_DIR / f"yolo26n-seg_{p}.engine" for p in ("fp32", "fp16"))]
+def make_session(args, paths):
+    artifacts = {p: ENGINE_DIR / f"yolo26n-seg_{p}.engine" for p in ("fp32", "fp16")}
     if args.with_pytorch:
-        artifacts.append(WEIGHTS)
-    missing = [str(path) for path in artifacts if not path.is_file()]
+        artifacts["pytorch"] = WEIGHTS
+    missing = [str(path) for path in (ONNX, *artifacts.values()) if not path.is_file()]
     if missing:
         raise SystemExit("Fisiere lipsa:\n" + "\n".join(missing))
-    output_dir.mkdir(parents=True, exist_ok=True)
-    summary_path = output_dir / "summary.json"
-    if summary_path.exists():
-        raise SystemExit(f"Raport existent: {summary_path}. Foloseste --output pentru o rulare noua.")
-    frame_manifest = [{"file": p.name, "sha256": hashlib.sha256(p.read_bytes()).hexdigest()}
-                      for p in paths]
-    model_identity = {"onnx_sha256": hashlib.sha256(ONNX.read_bytes()).hexdigest()}
-    if args.with_pytorch:
-        model_identity["weights_sha256"] = hashlib.sha256(WEIGHTS.read_bytes()).hexdigest()
-    print(f"Secventa: {args.sequence}; {len(paths)} cadre ({paths[0].name} ... {paths[-1].name})")
-    print(f"Rezultate: {output_dir}", flush=True)
+    protocol = {"sequence": args.sequence, "repeats": args.repeats, "warmup": args.warmup,
+                "imgsz": 640, "batch": 1, "conf": 0.25, "iou": 0.7, "max_det": 300,
+                "tf32": False, "pytorch_head": "raw", "trt_preprocessing": PREPROCESSING,
+                "trt_postprocessing": POSTPROCESSING, "backends": list(artifacts)}
+    return {
+        "protocol": protocol,
+        "frame_manifest": [{"file": p.name, "sha256": sha256(p)} for p in paths],
+        "onnx_sha256": sha256(ONNX),
+        "artifacts": {name: sha256(path) for name, path in artifacts.items()},
+        "versions": {"platform": platform.platform(), "python": platform.python_version(),
+                     "torch": str(torch.__version__), "tensorrt": trt.__version__,
+                     "ultralytics": ultralytics.__version__, "numpy": np.__version__, "opencv": cv2.__version__},
+        "source": {p.relative_to(ROOT).as_posix(): sha256(p) for p in (ROOT / "src").rglob("*")
+                   if p.suffix in (".cu", ".py") and p.is_file()},
+    }
+
+
+def run_jobs(args, progress, log):
+    backends = progress.data["session"]["protocol"]["backends"]
+    pytorch_failed = False
     for repeat in range(1, args.repeats + 1):
         # Rotirea ordinii distribuie efectul ordinii intre configuratii.
         offset = (repeat - 1) % len(backends)
         order = backends[offset:] + backends[:offset]
         for backend in order:
+            if backend == "pytorch" and pytorch_failed:
+                continue
+            if progress.complete(backend, repeat):
+                print(f"{backend} #{repeat} verificat, reutilizez.", flush=True)
+                continue
+            label = f"{backend} {repeat}/{args.repeats}"
+            print(f"Pornesc {label}", flush=True)
+            print(f"\n{datetime.now().isoformat()} {label}", file=log, flush=True)
             command = [sys.executable, "-u", str(Path(__file__).resolve()),
                        "--worker", backend, str(repeat), "--sequence", args.sequence,
                        "--frames-dir", str(args.frames_dir), "--frames", str(args.frames),
-                       "--warmup", str(args.warmup), "--output", str(output_dir)]
-            subprocess.run(command, check=True)
+                       "--warmup", str(args.warmup), "--output", str(progress.folder)]
+            try:
+                with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+                                      encoding="utf-8", errors="replace") as proc:
+                    for line in proc.stdout:
+                        print(line, end="", flush=True)
+                        print(line, end="", file=log, flush=True)
+                    if proc.wait():
+                        raise RuntimeError(f"{label} s-a oprit cu codul {proc.returncode}.")
+                progress.record(backend, repeat)
+            except Exception:
+                if backend != "pytorch":
+                    raise
+                traceback.print_exc(file=log)
+                log.flush()
+                pytorch_failed = True
+                print(f"PyTorch a esuat. Continui TensorRT. Detalii: {log.name}", flush=True)
+    return pytorch_failed
+
+
+def finish(args, paths, progress, pytorch_failed):
+    output_dir = progress.folder
+    session = progress.data["session"]
+    protocol = session["protocol"].copy()
+    if pytorch_failed:
+        protocol["backends"] = ["fp32", "fp16"]
+    backends = protocol["backends"]
+    model_identity = {"onnx_sha256": session["onnx_sha256"]}
+    if "pytorch" in backends:
+        model_identity["weights_sha256"] = session["artifacts"]["pytorch"]
+    print("Compar mastile si verific rezultatele...", flush=True)
     summary = {}
     for backend in backends:
         summary[backend], environment = summarize_runs(output_dir, backend, args.repeats)
@@ -262,15 +312,12 @@ def main(args, paths, output_dir):
         "memory_scope": "PyTorch peaks exclude TensorRT allocations. TRT context excludes engine weights and CUDA context. RSS is sampled and includes decoded input images.",
         "frames": len(paths), "repeats": args.repeats, "warmup": args.warmup,
         "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING,
-        "protocol": {"sequence": args.sequence, "repeats": args.repeats, "warmup": args.warmup,
-                     "imgsz": 640, "batch": 1, "conf": 0.25, "iou": 0.7, "max_det": 300,
-                     "tf32": False, "pytorch_head": "raw", "trt_preprocessing": PREPROCESSING,
-                     "trt_postprocessing": POSTPROCESSING, "backends": list(backends)},
-        "frame_manifest": frame_manifest, "model_identity": model_identity,
+        "protocol": protocol,
+        "frame_manifest": session["frame_manifest"], "model_identity": model_identity,
         "summary": summary, "pipeline_speedup_fp16_over_fp32": latency["fp32"] / latency["fp16"],
         "consistency": quality,
     }
-    if args.with_pytorch:
+    if "pytorch" in backends:
         report["pipeline_speedup_over_pytorch"] = {
             backend: latency["pytorch"] / latency[backend] for backend in ("fp32", "fp16")
         }
@@ -279,14 +326,36 @@ def main(args, paths, output_dir):
                                      f"consistency_pytorch_{backend}")
             for backend in ("fp32", "fp16")
         }
-    save_json(summary_path, report)
+    if pytorch_failed:
+        report["status"] = "TensorRT only; requested PyTorch failed. See benchmark.log."
+        export_results(progress, report, "summary_trt.json", "benchmark_trt.zip")
+    else:
+        export_results(progress, report, "summary.json", "benchmark.zip")
     for backend in backends:
         row = summary[backend]
         print(f"{backend}: {latency[backend]:.3f} ms, "
               f"p95 {row['pipeline_p95_ms_median_of_runs']:.3f} ms, "
               f"{row['pipeline_fps_from_median_latency']:.2f} FPS")
     print(f"Speedup FP16 vs FP32: {report['pipeline_speedup_fp16_over_fp32']:.3f}x")
-    print(f"Raport: {summary_path}")
+    if pytorch_failed:
+        raise SystemExit("TensorRT complet. PyTorch incomplet. Verifica benchmark.log si reia comanda.")
+    print(f"Benchmark complet. Copiaza doar {output_dir / 'benchmark.zip'}")
+
+
+def main(args, paths, output_dir):
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Secventa: {args.sequence}, {len(paths)} cadre. Rezultate: {output_dir}", flush=True)
+    session = make_session(args, paths)
+    with output_lock(output_dir):
+        progress = Progress(output_dir, session)
+        with (output_dir / "benchmark.log").open("a", encoding="utf-8") as log:
+            try:
+                pytorch_failed = run_jobs(args, progress, log)
+                finish(args, paths, progress, pytorch_failed)
+            except (Exception, KeyboardInterrupt):
+                traceback.print_exc(file=log)
+                print(f"Rulare intrerupta. Verifica {log.name} si reia aceeasi comanda.", flush=True)
+                raise
 
 
 if __name__ == "__main__":
@@ -297,7 +366,7 @@ if __name__ == "__main__":
     parser.add_argument("--frames", type=int, default=MAX_FRAMES)
     parser.add_argument("--warmup", type=int, default=WARMUP)
     parser.add_argument("--repeats", type=int, default=REPEATS)
-    parser.add_argument("--output", type=Path)
+    parser.add_argument("--output", type=Path, help="Director nou sau rulare compatibila de reluat.")
     parser.add_argument("--worker", nargs=2, metavar=("BACKEND", "RUN"), help=argparse.SUPPRESS)
     args = parser.parse_args()
     if min(args.frames, args.warmup, args.repeats) < 1:

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src/cuda/letterbox_rgb_chw.cu"
 _KERNELS = {}
 _DLL_DIRS = []
+CUDA_ERROR_UNSUPPORTED_PTX_VERSION = 222
 
 
 def _bind(library, name, arguments, result=ct.c_int):
@@ -44,23 +45,54 @@ class _Kernel:
                 raise RuntimeError("NVRTC nu este disponibil în acest mediu Linux.")
             self.nvrtc = ct.CDLL(library)
             self.driver = ct.CDLL("libcuda.so.1")
+        self.nv_error = _bind(self.nvrtc, "nvrtcGetErrorString", [ct.c_int], ct.c_char_p)
+        vp = ct.c_void_p
+        pp = ct.POINTER(vp)
+        self.driver_error = _bind(self.driver, "cuGetErrorString", [ct.c_int, ct.POINTER(ct.c_char_p)])
+        init = _bind(self.driver, "cuInit", [ct.c_uint])
+        load = _bind(self.driver, "cuModuleLoadData", [pp, vp])
+        get_function = _bind(self.driver, "cuModuleGetFunction", [pp, vp, ct.c_char_p])
+        self.launch = _bind(self.driver, "cuLaunchKernel", [vp] + [ct.c_uint] * 7 + [vp, pp, pp])
+        self.check_driver(init(0))
+
+        major, minor = torch.cuda.get_device_capability(device)
+        capability = f"{major}{minor}"
+        self.module = vp()
+        self.function = vp()
+        ptx = self._compile(source, f"compute_{capability}", "PTX")
+        status = load(ct.byref(self.module), ptx)
+        if status == CUDA_ERROR_UNSUPPORTED_PTX_VERSION:
+            # Driverul poate încărca binarul pentru GPU fără să compileze PTX-ul.
+            architecture = f"sm_{capability}"
+            try:
+                cubin = self._compile(source, architecture, "CUBIN")
+                self.check_driver(load(ct.byref(self.module), cubin))
+            except (RuntimeError, AttributeError) as error:
+                raise RuntimeError(
+                    f"{source.name}: PTX incompatibil (CUDA 222); "
+                    f"încărcarea CUBIN pentru {architecture} a eșuat: {error}"
+                ) from error
+            print(f"{source.name}: încărcat CUBIN pentru {architecture} (CUDA 222).", flush=True)
+        else:
+            self.check_driver(status)
+        self.check_driver(get_function(ct.byref(self.function), self.module, name))
+
+    def _compile(self, source, architecture, kind):
         vp = ct.c_void_p
         pp = ct.POINTER(vp)
         chars = ct.POINTER(ct.c_char_p)
-        self.nv_error = _bind(self.nvrtc, "nvrtcGetErrorString", [ct.c_int], ct.c_char_p)
         create = _bind(self.nvrtc, "nvrtcCreateProgram", [pp, ct.c_char_p, ct.c_char_p, ct.c_int, chars, chars])
         compile_program = _bind(self.nvrtc, "nvrtcCompileProgram", [vp, ct.c_int, chars])
         log_size = _bind(self.nvrtc, "nvrtcGetProgramLogSize", [vp, ct.POINTER(ct.c_size_t)])
         get_log = _bind(self.nvrtc, "nvrtcGetProgramLog", [vp, vp])
-        ptx_size = _bind(self.nvrtc, "nvrtcGetPTXSize", [vp, ct.POINTER(ct.c_size_t)])
-        get_ptx = _bind(self.nvrtc, "nvrtcGetPTX", [vp, vp])
+        code_size = _bind(self.nvrtc, f"nvrtcGet{kind}Size", [vp, ct.POINTER(ct.c_size_t)])
+        get_code = _bind(self.nvrtc, f"nvrtcGet{kind}", [vp, vp])
         destroy = _bind(self.nvrtc, "nvrtcDestroyProgram", [pp])
         program = vp()
         self.check_nv(create(ct.byref(program), source.read_bytes(), source.name.encode(), 0, None, None))
         try:
-            major, minor = torch.cuda.get_device_capability(device)
             # Fără fast-math; evităm fuziunea FMA pentru a limita schimbarea rotunjirii.
-            options = (ct.c_char_p * 3)(f"--gpu-architecture=compute_{major}{minor}".encode(),
+            options = (ct.c_char_p * 3)(f"--gpu-architecture={architecture}".encode(),
                                        b"--std=c++11", b"--fmad=false")
             status = compile_program(program, len(options), options)
             if status:
@@ -70,21 +102,14 @@ class _Kernel:
                 self.check_nv(get_log(program, log))
                 raise RuntimeError(log.value.decode(errors="replace"))
             length = ct.c_size_t()
-            self.check_nv(ptx_size(program, ct.byref(length)))
-            ptx = ct.create_string_buffer(length.value)
-            self.check_nv(get_ptx(program, ptx))
+            self.check_nv(code_size(program, ct.byref(length)))
+            if not length.value:
+                raise RuntimeError(f"NVRTC nu a generat cod {kind} pentru {architecture}.")
+            code = ct.create_string_buffer(length.value)
+            self.check_nv(get_code(program, code))
+            return code
         finally:
             destroy(ct.byref(program))
-        self.driver_error = _bind(self.driver, "cuGetErrorString", [ct.c_int, ct.POINTER(ct.c_char_p)])
-        init = _bind(self.driver, "cuInit", [ct.c_uint])
-        load = _bind(self.driver, "cuModuleLoadData", [pp, vp])
-        get_function = _bind(self.driver, "cuModuleGetFunction", [pp, vp, ct.c_char_p])
-        self.launch = _bind(self.driver, "cuLaunchKernel", [vp] + [ct.c_uint] * 7 + [vp, pp, pp])
-        self.check_driver(init(0))
-        self.module = vp()
-        self.function = vp()
-        self.check_driver(load(ct.byref(self.module), ptx))
-        self.check_driver(get_function(ct.byref(self.function), self.module, name))
 
     def check_nv(self, status):
         if status:
