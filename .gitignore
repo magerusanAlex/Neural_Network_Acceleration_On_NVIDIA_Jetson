@@ -106,3 +106,8 @@ cmake-build-*/
 
 # Sample images
 data/samples/
+# Thermal training data and local runtime configuration
+/training/dataset/
+/training/runtime/
+/Antrenare_SSC/
+/Termic_v2_pentru_adnotare/

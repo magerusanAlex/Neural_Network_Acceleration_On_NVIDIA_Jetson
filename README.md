@@ -39,3 +39,9 @@ După o întrerupere, repetă aceeași comandă pentru a relua rulările lipsă.
 | TensorRT FP16 | 8,26 ms | 121,04 |
 
 [Raportul PC](benchmarks/pc_gtx1650.json) conține timpii pe etape, memoria și concordanța predicțiilor. [Verificarea kernelurilor](benchmarks/cuda_kernel_check_gtx1650.json) compară măștile folosind aceleași ieșiri TensorRT FP32. Validarea completă pe Jetson este în curs.
+
+## Segmentare termică
+
+[Experimentul termic](training/README.md) adaptează YOLO26n-seg la cinci clase. Cele 93 de imagini cu poligoane contribuie la învățarea măștilor și a detecțiilor. Alte 100 de cadre FLIR contribuie doar la detecție. Pe cele 14 imagini de test dintr-o singură filmare, modelul obține 47,96% mAP50 pentru măști.
+
+Modelul termic se evaluează separat în PyTorch. Pipeline-ul TensorRT de mai sus folosește încă ieșirile modelului RGB cu 80 de clase.
