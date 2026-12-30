@@ -9,7 +9,7 @@ from ultralytics import YOLO
 ROOT = Path(__file__).resolve().parents[1]
 
 # Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "detect"
+TASK = "segment"
 MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
 MODEL_DIR = ROOT / "models/yolo26" / TASK
 

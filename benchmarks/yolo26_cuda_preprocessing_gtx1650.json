@@ -1,0 +1,292 @@
+{
+  "engine": "D:\\FAC\\ANUL_3\\SEM_1\\SSC\\PROIECT_GITHUB\\Neural_Network_Acceleration_On_NVIDIA_Jetson\\models\\yolo26\\segment\\yolo26n-seg_fp32.engine",
+  "gpu": "NVIDIA GeForce GTX 1650",
+  "torch_version": "2.6.0+cu124",
+  "kernel_sha256": "a446e90c1efc1c6936b4c56d94a8324b3331b7a27fc77299e9df8af7b4682d49",
+  "settings": {
+    "frames": 150,
+    "repeats": 3,
+    "warmup": 30,
+    "precision": "fp32",
+    "compile_fmad": false,
+    "tf32": false
+  },
+  "scope": "H2D and full GPU pipeline; excludes image decode, D2H, drawing and saving. CUDA stage events include host/stream gaps. Compilation excluded by warmup.",
+  "matching_labels": "cpu=PyTorch preprocessing, gpu=fused CUDA preprocessing",
+  "summary": {
+    "torch": {
+      "pipeline_ms": 11.597718667277755,
+      "preprocess_stream_ms": 1.0169834661483765,
+      "pipeline_fps": 86.22385390511653
+    },
+    "fused": {
+      "pipeline_ms": 11.178945331873061,
+      "preprocess_stream_ms": 0.5780320008595784,
+      "pipeline_fps": 89.45387693674743
+    }
+  },
+  "preprocess_speedup": 1.7593895573879013,
+  "pipeline_speedup": 1.0374608984096827,
+  "quality": {
+    "matched_pairs": 1733,
+    "torch_unmatched": 0,
+    "fused_unmatched": 0,
+    "frames_with_unmatched": 0,
+    "input_max_difference": 0.003921627998352051,
+    "worst_mask_frame": "video-RMxN6a4CcCeLGu4tA-frame-000043-QCqeerEXsWBd5xFYs.jpg",
+    "mask_iou_mean": 0.9999901535874853,
+    "mask_iou_min": 0.9929297392841361,
+    "coordinate_difference_max": 0.03584575653076172
+  },
+  "synthetic_checks": [
+    {
+      "shape": [
+        1,
+        1,
+        3
+      ],
+      "max_difference": 5.960464477539063e-08
+    },
+    {
+      "shape": [
+        13,
+        27,
+        3
+      ],
+      "max_difference": 0.003921568393707275
+    },
+    {
+      "shape": [
+        641,
+        479,
+        3
+      ],
+      "max_difference": 0.003921538591384888
+    },
+    {
+      "shape": [
+        640,
+        640,
+        3
+      ],
+      "max_difference": 5.960464477539063e-08
+    },
+    {
+      "shape": [
+        768,
+        1024,
+        3
+      ],
+      "max_difference": 0.003921627998352051
+    },
+    {
+      "shape": [
+        1024,
+        1224,
+        3
+      ],
+      "max_difference": 0.003921598196029663
+    },
+    {
+      "shape": [
+        1,
+        2000,
+        3
+      ],
+      "max_difference": 5.960464477539063e-08
+    },
+    {
+      "shape": [
+        2000,
+        1,
+        3
+      ],
+      "max_difference": 5.960464477539063e-08
+    },
+    {
+      "shape": [
+        33,
+        49,
+        3
+      ],
+      "max_difference": 2.9802322387695312e-08
+    },
+    {
+      "shape": [
+        33,
+        49,
+        3
+      ],
+      "max_difference": 2.9802322387695312e-08
+    },
+    {
+      "shape": [
+        33,
+        49,
+        3
+      ],
+      "max_difference": 2.9802322387695312e-08
+    }
+  ],
+  "runs": {
+    "torch": [
+      {
+        "repeat": 1,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.593652000107491,
+            "median": 11.593100003665313,
+            "p95": 12.650365009903908
+          },
+          "preprocess_stream_ms": {
+            "mean": 1.0167598923047383,
+            "median": 0.9899040162563324,
+            "p95": 1.1847599864006038
+          },
+          "inference_stream_ms": {
+            "mean": 7.243141984939575,
+            "median": 7.022207975387573,
+            "p95": 7.8242721319198605
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.2688130140304565,
+            "median": 3.1679999828338623,
+            "p95": 4.130212783813476
+          }
+        }
+      },
+      {
+        "repeat": 2,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.597718667277755,
+            "median": 11.43934998253826,
+            "p95": 12.832550011808053
+          },
+          "preprocess_stream_ms": {
+            "mean": 1.0187355717023214,
+            "median": 0.9874559938907623,
+            "p95": 1.105857628583908
+          },
+          "inference_stream_ms": {
+            "mean": 7.1615665181477866,
+            "median": 7.060335874557495,
+            "p95": 7.779353761672973
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.353716252644857,
+            "median": 3.222928047180176,
+            "p95": 4.448705744743347
+          }
+        }
+      },
+      {
+        "repeat": 3,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.648840002599172,
+            "median": 11.663049997878261,
+            "p95": 12.749730008363256
+          },
+          "preprocess_stream_ms": {
+            "mean": 1.0169834661483765,
+            "median": 0.9913440048694611,
+            "p95": 1.1302319943904875
+          },
+          "inference_stream_ms": {
+            "mean": 7.2922566064198815,
+            "median": 7.087807893753052,
+            "p95": 7.934671831130981
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.284023257891337,
+            "median": 3.173375964164734,
+            "p95": 4.171980834007263
+          }
+        }
+      }
+    ],
+    "fused": [
+      {
+        "repeat": 1,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.211096000430794,
+            "median": 10.900249995756894,
+            "p95": 12.912525018327864
+          },
+          "preprocess_stream_ms": {
+            "mean": 0.5780320008595784,
+            "median": 0.5344800055027008,
+            "p95": 0.7634175986051559
+          },
+          "inference_stream_ms": {
+            "mean": 7.170966402689616,
+            "median": 7.0379040241241455,
+            "p95": 7.864777517318725
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.401009283065796,
+            "median": 3.1302720308303833,
+            "p95": 4.566054368019103
+          }
+        }
+      },
+      {
+        "repeat": 2,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.178945331873061,
+            "median": 10.989749993314035,
+            "p95": 12.446845015801955
+          },
+          "preprocess_stream_ms": {
+            "mean": 0.5833809061845143,
+            "median": 0.5380319952964783,
+            "p95": 0.8899583965539928
+          },
+          "inference_stream_ms": {
+            "mean": 7.240506912867228,
+            "median": 7.074016094207764,
+            "p95": 7.953784012794494
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.284804910024007,
+            "median": 3.1314560174942017,
+            "p95": 4.49535343647003
+          }
+        }
+      },
+      {
+        "repeat": 3,
+        "statistics": {
+          "pipeline_wall_ms": {
+            "mean": 11.157482000417076,
+            "median": 10.948549999739043,
+            "p95": 12.242709995189214
+          },
+          "preprocess_stream_ms": {
+            "mean": 0.5586035192012787,
+            "median": 0.532480001449585,
+            "p95": 0.701612776517868
+          },
+          "inference_stream_ms": {
+            "mean": 7.225751234690349,
+            "median": 7.113919973373413,
+            "p95": 7.871590256690979
+          },
+          "postprocess_stream_ms": {
+            "mean": 3.3070476706822713,
+            "median": 3.189903974533081,
+            "p95": 4.217012810707092
+          }
+        }
+      }
+    ]
+  },
+  "limitations": [
+    "Validated on GTX1650 Windows; WSL and Jetson not yet validated",
+    "Consistency relative to PyTorch preprocessing; not ground-truth accuracy",
+    "Preprocessing time includes H2D and CUDA stream gaps, not isolated kernel execution"
+  ]
+}

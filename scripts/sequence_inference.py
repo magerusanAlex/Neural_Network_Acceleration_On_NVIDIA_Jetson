@@ -12,12 +12,12 @@ from ultralytics import YOLO
 ROOT = Path(__file__).resolve().parents[1]
 
 # Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "detect"
+TASK = "segment"
 MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
 MODEL_DIR = ROOT / "models/yolo26" / TASK
 
 
-BACKEND ="tensorrt_fp16" #determina ce fisier incarcam si cum numim rezultatele
+BACKEND = "tensorrt_fp32" #determina ce fisier incarcam si cum numim rezultatele
 
 FRAMES_DIR = ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
 
@@ -32,7 +32,7 @@ MODEL_PATH = MODEL_PATH[BACKEND]
 
 SEQUENCE_ID = "video-RMxN6a4CcCeLGu4tA"
 
-OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "sequence_inference"
+OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "inference" / "sequence_inference"
 
 # Limitam primul test la 150 de cadre.
 MAX_FRAMES = 150

@@ -1,0 +1,50 @@
+{
+  "engine": "D:\\FAC\\ANUL_3\\SEM_1\\SSC\\PROIECT_GITHUB\\Neural_Network_Acceleration_On_NVIDIA_Jetson\\models\\yolo26\\segment\\yolo26n-seg_fp32.engine",
+  "tensorrt": "10.13.3.9",
+  "torch": "2.6.0+cu124",
+  "gpu": "NVIDIA GeForce GTX 1650",
+  "settings": {
+    "same_raw_outputs": true,
+    "preprocessing": "cpu",
+    "precision": "fp32",
+    "conf": 0.25,
+    "nms_iou": 0.7,
+    "matching_iou": 0.5,
+    "max_det": 300,
+    "tf32": false,
+    "mask_space": "640x640 with padding"
+  },
+  "summary": {
+    "image": {
+      "frames": 1,
+      "cpu_detections": 11,
+      "gpu_detections": 11,
+      "matched_pairs": 11,
+      "unmatched_cpu": 0,
+      "unmatched_gpu": 0,
+      "frames_with_unmatched": 0,
+      "box_iou_min": 0.9999969005584717,
+      "mask_iou_mean": 1.0,
+      "mask_iou_min": 1.0,
+      "score_difference_max": 0.0,
+      "coordinate_difference_max": 0.0001220703125
+    },
+    "sequence": {
+      "frames": 150,
+      "cpu_detections": 1728,
+      "gpu_detections": 1728,
+      "matched_pairs": 1728,
+      "unmatched_cpu": 0,
+      "unmatched_gpu": 0,
+      "frames_with_unmatched": 0,
+      "box_iou_min": 0.9999898076057434,
+      "mask_iou_mean": 1.0,
+      "mask_iou_min": 1.0,
+      "score_difference_max": 0.0,
+      "coordinate_difference_max": 6.103515625e-05
+    }
+  },
+  "worst_mask_frame": "video-RMxN6a4CcCeLGu4tA-frame-000000-io5WicpTne5JJDJWM.jpg",
+  "implementation": "custom resize_threshold_crop.cu with CUDA matmul and torchvision NMS",
+  "scope": "Correctness on GTX 1650 Windows; Jetson validation pending; not a speed benchmark"
+}

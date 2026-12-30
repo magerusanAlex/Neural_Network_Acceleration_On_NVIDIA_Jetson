@@ -1,0 +1,45 @@
+{
+  "gpu": "NVIDIA GeForce GTX 1650",
+  "frames": 150,
+  "warmup_frames": 30,
+  "preprocess_synthetic_cases": 11,
+  "preprocess_synthetic_max_error": 0.003921627998352051,
+  "preprocess_frame_max_error": 0.003921627998352051,
+  "mask_edge_tests": "passed",
+  "fallback": {
+    "events": [
+      "simulated_cuda_222",
+      "native_cubin_loaded",
+      "simulated_cuda_222",
+      "native_cubin_loaded"
+    ],
+    "synthetic_preprocess_max_error": 0.003921627998352051
+  },
+  "same_boxes_on_all_frames": true,
+  "compared_masks": 1758,
+  "nonidentical_masks": 0,
+  "different_binary_pixels": 0,
+  "mask_iou_mean": 1.0,
+  "mask_iou_min": 1.0,
+  "timing_scope": "CUDA stream events; preprocessing includes H2D; postprocessing uses the same FP32 engine outputs",
+  "preprocessing": {
+    "torch": {
+      "mean_ms": 1.5967349338531494,
+      "p95_ms": 2.197588825225829
+    },
+    "fused": {
+      "mean_ms": 1.0704166384538014,
+      "p95_ms": 1.7625328361988057
+    }
+  },
+  "postprocessing": {
+    "torch": {
+      "mean_ms": 3.7169395160675047,
+      "p95_ms": 5.143251228332517
+    },
+    "fused": {
+      "mean_ms": 3.127372798919678,
+      "p95_ms": 4.63090562820434
+    }
+  }
+}
