@@ -1,6 +1,5 @@
 """Izolează postprocesarea: aceeași ieșire TensorRT pentru CPU și CUDA."""
 import json
-import re
 from contextlib import redirect_stdout
 
 import cv2
@@ -8,6 +7,7 @@ import numpy as np
 import torch
 import tensorrt as trt
 
+from flir_frames import numbered_frames
 from compare_seg_preprocessing import (
     ROOT, IMAGE_PATH, preprocess_cpu, run_engine,
     compare_instances, save_mask_comparison,
@@ -29,16 +29,7 @@ def main():
     torch.cuda.set_device(0)
     torch.backends.cuda.matmul.allow_tf32 = False
 
-    pattern = re.compile(rf"^{re.escape(SEQUENCE_ID)}-frame-(\d+)-")
-    sequence = []
-    for path in FRAMES_DIR.iterdir():
-        match = pattern.match(path.name)
-        if match and path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
-            sequence.append((int(match.group(1)), path))
-    sequence.sort(key=lambda item: item[0])
-    sequence = sequence[:MAX_FRAMES]
-    if len(sequence) != MAX_FRAMES:
-        raise RuntimeError(f"Sunt necesare {MAX_FRAMES} cadre.")
+    sequence = numbered_frames(FRAMES_DIR, SEQUENCE_ID, MAX_FRAMES)
     frames = [("image", IMAGE_PATH)] + [("sequence", p) for _, p in sequence]
 
     logger = trt.Logger(trt.Logger.WARNING)
@@ -121,7 +112,7 @@ def main():
                            coordinate_difference_max=float(values[:, 3].max()))
         summaries[group] = summary
     report = {
-        "engine": str(ENGINE_PATH), "tensorrt": trt.__version__,
+        "engine": ENGINE_PATH.relative_to(ROOT).as_posix(), "tensorrt": trt.__version__,
         "torch": torch.__version__, "gpu": torch.cuda.get_device_name(0),
         "settings": {"same_raw_outputs": True, "preprocessing": "cpu",
                      "precision": "fp32", "conf": 0.25, "nms_iou": 0.7,

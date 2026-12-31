@@ -1,5 +1,4 @@
 import json
-import re
 from contextlib import redirect_stdout
 
 import cv2
@@ -7,6 +6,7 @@ import numpy as np
 import torch
 import tensorrt as trt
 
+from flir_frames import numbered_frames
 from compare_seg_preprocessing import (
     ROOT,
     ENGINE_PATH,
@@ -37,28 +37,7 @@ def main():
     if not ENGINE_PATH.is_file():
         raise FileNotFoundError(ENGINE_PATH)
 
-    if not FRAMES_DIR.is_dir():
-        raise FileNotFoundError(FRAMES_DIR)
-
-    pattern = re.compile(
-        rf"^{re.escape(SEQUENCE_ID)}-frame-(\d+)-"
-    )
-
-    numbered_frames = []
-
-    for path in FRAMES_DIR.iterdir():
-        match = pattern.match(path.name)
-        if match and path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
-            numbered_frames.append((int(match.group(1)), path))
-
-    numbered_frames.sort(key=lambda item: item[0])
-    frames = numbered_frames[:MAX_FRAMES]
-
-    if len(frames) != MAX_FRAMES:
-        raise RuntimeError(
-            f"Am găsit {len(frames)} cadre; sunt necesare {MAX_FRAMES}."
-        )
-
+    frames = numbered_frames(FRAMES_DIR, SEQUENCE_ID, MAX_FRAMES)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     logger = trt.Logger(trt.Logger.WARNING)
@@ -125,11 +104,6 @@ def main():
                     gpu_boxes, gpu_masks,
                 )
 
-            if comparison is None:
-                raise RuntimeError(
-                    "Adaugă return-ul în compare_instances."
-                )
-
             comparison["frame"] = path.name
             comparison["frame_number"] = frame_number
 
@@ -194,7 +168,7 @@ def main():
 
     report = {
         "sequence": SEQUENCE_ID,
-        "engine": str(ENGINE_PATH),
+        "engine": ENGINE_PATH.relative_to(ROOT).as_posix(),
         "gpu": torch.cuda.get_device_name(0),
         "tensorrt": trt.__version__,
         "settings": {

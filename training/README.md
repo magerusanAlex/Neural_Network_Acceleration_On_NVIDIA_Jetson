@@ -50,7 +50,7 @@ Rulează din rădăcina proiectului, cu un GPU CUDA și versiunile din [mediu.tx
 Înlocuiește căile pentru v1 și v2 cu directoarele locale. Pregătirea creează `training/dataset` și verifică separarea pe filmări. Dacă ai pregătit deja datele, treci direct la antrenare.
 
 ```bash
-python training/prepare.py --v1 Antrenare_SSC/date --v2 Termic_v2_pentru_adnotare --coco data/raw/flir_adas_v2/images_thermal_train/coco.json
+python training/prepare.py --v1 data/thermal/v1 --v2 data/thermal/v2 --coco data/raw/flir_adas_v2/images_thermal_train/coco.json
 python training/train.py --base models/yolo26/segment/yolo26n-seg.pt
 ```
 

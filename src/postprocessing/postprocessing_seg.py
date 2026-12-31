@@ -13,7 +13,7 @@ def postprocess_seg(outputs, original_shape):
         prediction,
         conf_thres=0.25,
         iou_thres=0.7,
-        nc=80,
+        nc=prediction.shape[1] - 4 - prototypes.shape[1],
         max_det=300,
         end2end=False,
     )[0]
@@ -62,13 +62,15 @@ def postprocess_seg_gpu(outputs, original_shape, implementation="torch"):
         raise ValueError("Ieșirile TensorRT trebuie să fie tensori CUDA.")
     if prototypes.device != prediction.device:
         raise ValueError("Ieșirile trebuie să fie pe același dispozitiv CUDA.")
-    if tuple(prediction.shape) != (1, 116, 8400):
+    # 4 box coordinates, class scores, then 32 mask coefficients.
+    if prediction.ndim != 3 or prediction.shape[0] != 1 or prediction.shape[2] != 8400 or prediction.shape[1] <= 36:
         raise ValueError(f"Formă neașteptată: {tuple(prediction.shape)}")
     if tuple(prototypes.shape) != (1, 32, 160, 160):
         raise ValueError(f"Formă neașteptată: {tuple(prototypes.shape)}")
 
+    mask_start = prediction.shape[1] - 32
     candidates = prediction[0].transpose(0, 1)
-    scores, classes = candidates[:, 4:84].max(dim=1)
+    scores, classes = candidates[:, 4:mask_start].max(dim=1)
     selected = scores > 0.25
     candidates = candidates[selected].float()
     scores = scores[selected].float()
@@ -91,7 +93,7 @@ def postprocess_seg_gpu(outputs, original_shape, implementation="torch"):
     boxes = boxes[indices]
     scores = scores[indices]
     classes = classes[indices]
-    coefficients = candidates[indices, 84:]
+    coefficients = candidates[indices, mask_start:]
 
     # Reconstrucție pe GPU: coeficienți @ prototipuri, interpolare,
     # binarizare și decupare la chenar, în ordinea referinței instalate.

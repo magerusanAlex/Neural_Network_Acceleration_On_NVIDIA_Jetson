@@ -1,15 +1,13 @@
 from pathlib import Path
+import sys
 
 import cv2
 from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "segment"
-MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
-MODEL_DIR = ROOT / "models/yolo26" / TASK
-
+sys.path.insert(0, str(ROOT / "src/inference"))
+from model_config import RGB
 
 IMAGE_PATH = (
     ROOT
@@ -17,14 +15,9 @@ IMAGE_PATH = (
     / "video-Chrih8BX8fbZLmsoX-frame-001292-DxauLXa3S44rh37Z7.jpg"
 )
 
-OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "inference" / "image_comparison"
+OUTPUT_DIR = RGB.results / "inference/image_comparison"
+MODELS = RGB.backend_paths()
 
-MODELS = {
-    "pytorch": MODEL_DIR / f"{MODEL_NAME}.pt",
-    "onnx": MODEL_DIR / f"{MODEL_NAME}.onnx",
-    "tensorrt_fp32": MODEL_DIR / f"{MODEL_NAME}_fp32.engine",
-    "tensorrt_fp16": MODEL_DIR / f"{MODEL_NAME}_fp16.engine",
-}
 
 def main():
 
@@ -44,7 +37,7 @@ def main():
 
         print(f"\nRulare: {model_name}, device={device}")
 
-        model = YOLO(str(model_path), task=TASK)
+        model = YOLO(str(model_path), task=RGB.task)
 
         result = model.predict(
             source=image.copy(),

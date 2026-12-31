@@ -12,10 +12,10 @@ BG, PANEL, LINE = "#0c1421", "#152233", "#293b50"
 TEXT, DIM, MINT = "#f4f8fc", "#a9bed1", "#65ead0"
 LABELS = {"pytorch": "PyTorch FP32", "fp32": "TensorRT FP32", "fp16": "TensorRT FP16"}
 COLORS = {"pytorch": "#bbadff", "fp32": "#70bdff", "fp16": MINT}
-CLASSES = {0: ("pieton", (100, 222, 255)), 1: ("bicicleta", (219, 171, 255)),
-           2: ("auto", (197, 230, 57)), 3: ("moto", (120, 166, 255)),
-           5: ("autobuz", (255, 180, 95)), 7: ("camion", (255, 190, 110)),
-           9: ("semafor", (132, 248, 145)), 10: ("stop", (124, 129, 255))}
+CLASSES = {"person": ("pieton", (100, 222, 255)), "bicycle": ("bicicleta", (219, 171, 255)),
+           "car": ("auto", (197, 230, 57)), "motorcycle": ("moto", (120, 166, 255)),
+           "bus": ("autobuz", (255, 180, 95)), "truck": ("camion", (255, 190, 110)),
+           "traffic light": ("semafor", (132, 248, 145)), "stop sign": ("stop", (124, 129, 255))}
 
 
 @lru_cache(None)
@@ -74,14 +74,14 @@ def annotate(image, boxes, masks, geometry, names):
     for box, mask in zip(boxes[::-1], masks[::-1]):
         cls = int(box[5])
         ids[mask.astype(bool, copy=False)] = cls + 1
-        palette[cls + 1] = CLASSES.get(cls, ("", (214, 159, 255)))[1]
+        palette[cls + 1] = CLASSES.get(names[cls], ("", (214, 159, 255)))[1]
     ids = cv2.resize(ids[top:top+rh, left:left+rw], (width, height), interpolation=cv2.INTER_NEAREST)
     blended = cv2.addWeighted(frame, 0.53, palette[ids], 0.47, 0)
     cv2.copyTo(blended, ids, frame)
     labels = []
     for x1, y1, x2, y2, score, cls in boxes:
         cls = int(cls)
-        label = CLASSES.get(cls, (names[cls], None))[0]
+        label = CLASSES.get(names[cls], (names[cls], None))[0]
         color = palette[cls + 1].tolist()
         x, y, r, bottom = (round(float(v) * ratio) for v in (x1, y1, x2, y2))
         cv2.rectangle(frame, (x, y), (r, bottom), color, 1, cv2.LINE_AA)

@@ -1,6 +1,5 @@
 from pathlib import Path
-from collections import defaultdict
-import re
+import sys
 import time
 
 import json
@@ -8,86 +7,19 @@ import cv2
 import torch
 from ultralytics import YOLO
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
-# Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "segment"
-MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
-MODEL_DIR = ROOT / "models/yolo26" / TASK
+sys.path.insert(0, str(ROOT / "src/inference"))
+from flir_frames import get_frames
+from model_config import RGB
 
-
-BACKEND = "tensorrt_fp32" #determina ce fisier incarcam si cum numim rezultatele
-
+BACKEND = "tensorrt_fp32"
+MODEL_PATH = RGB.backend_paths()[BACKEND]
 FRAMES_DIR = ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
-
-MODEL_PATH = {
-    "pytorch": MODEL_DIR / f"{MODEL_NAME}.pt",
-    "onnx": MODEL_DIR / f"{MODEL_NAME}.onnx",
-    "tensorrt_fp32": MODEL_DIR / f"{MODEL_NAME}_fp32.engine",
-    "tensorrt_fp16": MODEL_DIR / f"{MODEL_NAME}_fp16.engine"
-}
-
-MODEL_PATH = MODEL_PATH[BACKEND]
-
 SEQUENCE_ID = "video-RMxN6a4CcCeLGu4tA"
-
-OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "inference" / "sequence_inference"
-
-# Limitam primul test la 150 de cadre.
+OUTPUT_DIR = RGB.results / "inference/sequence_inference"
 MAX_FRAMES = 150
-
-# FPS de redare pentru videoclipul rezultat.
-# Nu presupunem ca acesta este FPS-ul original.
 OUTPUT_FPS = 20.0
-
-
-def extract_sequence_info(path):
-    """
-    Extrage identificatorul videoclipului si numarul cadrului
-    din nume de forma:
-    video-<id>-frame-000889-<id>.jpg
-    """
-    match = re.match(
-        r"^(video-.+?)-frame-(\d+)-",
-        path.stem
-    )
-
-    if not match:
-        return None
-
-    return match.group(1), int(match.group(2))
-
-
-def find_sequence_frames(folder):
-    sequences = defaultdict(list)
-
-    for path in folder.iterdir():
-        if path.suffix.lower() not in {".jpg", ".jpeg", ".png"}:
-            continue
-
-        info = extract_sequence_info(path)
-
-        if info is None:
-            continue
-
-        sequence_id, frame_number = info
-        sequences[sequence_id].append((frame_number, path))
-
-    if not sequences:
-        raise RuntimeError(
-            "Nu am gasit cadre cu numele asteptat."
-        )
-
-    if SEQUENCE_ID not in sequences:
-        raise RuntimeError(f"Nu am găsit secvența: {SEQUENCE_ID}")
-
-    sequence_id = SEQUENCE_ID
-    frames = sequences[sequence_id]
-
-    frames.sort(key=lambda item: item[0])
-
-    return sequence_id, [path for _, path in frames]
 
 
 def main():
@@ -99,10 +31,9 @@ def main():
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
-    sequence_id, frames = find_sequence_frames(FRAMES_DIR)
-    frames = frames[:MAX_FRAMES]
+    frames = get_frames(FRAMES_DIR, SEQUENCE_ID, MAX_FRAMES)
 
-    print(f"Sequence: {sequence_id}")
+    print(f"Sequence: {SEQUENCE_ID}")
     print(f"Selected frames: {len(frames)}")
 
     first_frame = cv2.imread(str(frames[0]))
@@ -130,8 +61,9 @@ def main():
     print(f"Backend: {BACKEND}")
     print(f"Device: {device}")
 
-    model = YOLO(str(MODEL_PATH), task=TASK)
+    model = YOLO(str(MODEL_PATH), task=RGB.task)
 
+    settings = dict(imgsz=640, rect=False, conf=0.25, iou=0.7, max_det=300)
     total_inference_time = 0.0
     processed_frames = 0
 
@@ -147,27 +79,13 @@ def main():
 
             start = time.perf_counter()
 
-            results = model.predict(
-                source=frame,
-                imgsz=640,
-                rect=False,
-                conf=0.25,
-                iou=0.7,
-                max_det=300,
-                device=device,
-                data="coco.yaml",
-                nms=None,
-                verbose=False,
-                save=False,
-            )
-
+            result = model.predict(frame, **settings, device=device, data="coco.yaml",
+                                   nms=None, verbose=False, save=False)[0]
             if device != "cpu":
                 torch.cuda.synchronize(device)
 
             elapsed = time.perf_counter() - start
             total_inference_time += elapsed
-
-            result = results[0]
 
             detections = []
 
@@ -186,7 +104,7 @@ def main():
                 "detections": detections,
             })
 
-            annotated = results[0].plot()
+            annotated = result.plot()
 
             fps = 1.0 / elapsed if elapsed > 0 else 0.0
 
@@ -211,15 +129,9 @@ def main():
 
     report = {
         "backend": BACKEND,
-        "sequence": sequence_id,
+        "sequence": SEQUENCE_ID,
         "device": device,
-        "settings": {
-            "imgsz": 640,
-            "rect": False,
-            "conf": 0.25,
-            "iou": 0.7,
-            "max_det": 300,
-        },
+        "settings": settings,
         "processed_frames": processed_frames,
         "frames": predictions,
     }

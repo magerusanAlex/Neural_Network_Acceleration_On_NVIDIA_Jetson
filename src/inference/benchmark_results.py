@@ -52,13 +52,13 @@ def save_json(path, data):
         stream.write(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False).encode())
 
 
-def read_prediction(path):
+def read_prediction(path, num_classes=80):
     with np.load(path, allow_pickle=False) as data:
         boxes, packed, shape = data["boxes"], data["masks"], data["mask_shape"]
     n = len(boxes)
     if (boxes.shape != (n, 6) or n > 300 or not np.isfinite(boxes).all()
             or np.any((boxes[:, 4] < 0.25) | (boxes[:, 4] > 1))
-            or np.any((boxes[:, 5] < 0) | (boxes[:, 5] >= 80) | (boxes[:, 5] % 1 != 0))):
+            or np.any((boxes[:, 5] < 0) | (boxes[:, 5] >= num_classes) | (boxes[:, 5] % 1 != 0))):
         raise ValueError(f"Detectii invalide in {path}")
     # unpackbits(count=...) ar completa cu zerouri un vector prea scurt.
     if (not np.array_equal(shape, [n, 640, 640]) or packed.dtype != np.uint8
@@ -97,8 +97,9 @@ def validate_job(files, backend, repeat, session):
     latency = report["timings_ms"]["pipeline_wall_ms"]["mean"]
     if latency <= 0 or not np.isclose(1000 / latency, report["pipeline_fps"]):
         raise ValueError(f"FPS invalid in {files[0]}")
+    num_classes = len(session["protocol"].get("classes", range(80)))
     for path in files[1:]:
-        read_prediction(path)
+        read_prediction(path, num_classes)
     return report["environment"]
 
 

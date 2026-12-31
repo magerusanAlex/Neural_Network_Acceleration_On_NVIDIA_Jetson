@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import time
 
 import cv2
@@ -7,20 +8,19 @@ from ultralytics import YOLO
 
 ROOT = Path(__file__).resolve().parents[1]
 
-# Alegem "detect" pentru YOLO26n sau "segment" pentru YOLO26n-seg.
-TASK = "segment"
-MODEL_NAME = "yolo26n" if TASK == "detect" else "yolo26n-seg"
-MODEL_DIR = ROOT / "models/yolo26" / TASK
+sys.path.insert(0, str(ROOT / "src/inference"))
+from model_config import RGB
 
-MODEL_PATH = MODEL_DIR / f"{MODEL_NAME}.pt"
+MODEL_PATH = RGB.weights
 IMAGE_PATH = ROOT / "data" / "samples" / "bus.jpg"
-OUTPUT_DIR = ROOT / "results/yolo26" / TASK / "inference" / "smoke_test"
+OUTPUT_DIR = RGB.results / "inference" / "smoke_test"
+
 
 def main():
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
     print("=" * 50)
-    print("SSC P3 - YOLO Smoke Test")
+    print("YOLO Smoke Test")
     print("=" * 50)
 
     print(f"PyTorch: {torch.__version__}")
@@ -37,36 +37,18 @@ def main():
     if not IMAGE_PATH.exists():
         raise FileNotFoundError(f"Image not found: {IMAGE_PATH}")
 
-    # Here we load the pretrained YOLO model
-    model = YOLO(str(MODEL_PATH), task=TASK)
-
-    # Warmup
+    model = YOLO(str(MODEL_PATH), task=RGB.task)
+    options = dict(source=str(IMAGE_PATH), device=device, nms=None, verbose=False)
     for _ in range(3):
-        model.predict(
-            source=str(IMAGE_PATH),
-            device=device,
-            nms=None,
-            verbose=False
-        )
-
-    if torch.cuda.is_available():
+        model.predict(**options)
+    if device != "cpu":
         torch.cuda.synchronize()
-    # Timed inference
+
     start = time.perf_counter()
-
-    results = model.predict(
-        source=str(IMAGE_PATH),
-        device=device,
-        nms=None,
-            verbose=False
-    )
-
-    if torch.cuda.is_available():
+    result = model.predict(**options)[0]
+    if device != "cpu":
         torch.cuda.synchronize()
-
     elapsed_ms = (time.perf_counter() - start) * 1000
-
-    result = results[0]
 
     print(f"\nTotal predict call: {elapsed_ms:.2f} ms")
     print(f"Ultralytics timing: {result.speed}")
@@ -80,13 +62,9 @@ def main():
 
         print(f"  {class_name}: {confidence:.2f}")
 
-    annotated_image = result.plot()
-
     output_path = OUTPUT_DIR / "bus_detected.jpg"
 
-    success = cv2.imwrite(str(output_path), annotated_image)
-
-    if not success:
+    if not cv2.imwrite(str(output_path), result.plot()):
         raise RuntimeError("Could not save output image")
 
     print(f"\nSaved result: {output_path}")

@@ -1,0 +1,46 @@
+{
+  "task": "segment",
+  "precision_enabled": "fp32",
+  "tf32_enabled": false,
+  "tensorrt": "10.13.3.9",
+  "platform": "Windows-10-10.0.26300-SP0",
+  "architecture": "AMD64",
+  "onnx_sha256": "6851a3dac8767c07442f38a139a00647b2c02b24957d3c9ad5545b03aff30f8f",
+  "engine_sha256": "a2232572188a9f3ef4f6f438121ae1f87351aece2b12471bb5995056266c09dc",
+  "build_seconds": 143.43209950000164,
+  "workspace_bytes": 1073741824,
+  "io": [
+    {
+      "name": "images",
+      "shape": [
+        1,
+        3,
+        640,
+        640
+      ],
+      "dtype": "DataType.FLOAT",
+      "mode": "TensorIOMode.INPUT"
+    },
+    {
+      "name": "output0",
+      "shape": [
+        1,
+        41,
+        8400
+      ],
+      "dtype": "DataType.FLOAT",
+      "mode": "TensorIOMode.OUTPUT"
+    },
+    {
+      "name": "output1",
+      "shape": [
+        1,
+        32,
+        160,
+        160
+      ],
+      "dtype": "DataType.FLOAT",
+      "mode": "TensorIOMode.OUTPUT"
+    }
+  ]
+}

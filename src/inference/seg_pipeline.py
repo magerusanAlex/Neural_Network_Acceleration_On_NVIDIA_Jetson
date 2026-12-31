@@ -2,7 +2,6 @@
 import argparse
 from pathlib import Path
 import json
-import os
 import sys
 import time
 from functools import partial
@@ -11,13 +10,10 @@ import cv2
 import torch
 import tensorrt as trt
 
-ROOT = Path(__file__).resolve().parents[2]
-PLATFORM_TAG = "windows" if os.name == "nt" else ("wsl" if os.environ.get("WSL_DISTRO_NAME") else "linux")
-ENGINE_DIR = ROOT / "models/yolo26/segment"
-RESULTS_DIR = ROOT / "results/yolo26/segment"
-if PLATFORM_TAG != "windows":
-    ENGINE_DIR = ENGINE_DIR / PLATFORM_TAG
-    RESULTS_DIR = RESULTS_DIR / PLATFORM_TAG
+from model_config import RGB, SEGMENTATION, ROOT
+
+ENGINE_DIR = RGB.engine_dir
+RESULTS_DIR = RGB.results
 sys.path.insert(0, str(ROOT / "src/preprocessing"))
 sys.path.insert(0, str(ROOT / "src/postprocessing"))
 from preprocessing_seg_cpu import IMAGE_PATH
@@ -31,7 +27,7 @@ PREPROCESSING = "fused"  # "torch" păstrează implementarea inițială
 
 class SegmentationPipeline:
     """Un motor, un stream și buffere de ieșire reutilizate între cadre."""
-    def __init__(self, precision, preprocessing="torch", postprocessing="torch"):
+    def __init__(self, precision, preprocessing="torch", postprocessing="torch", spec=RGB):
         if precision not in {"fp32", "fp16"}:
             raise ValueError("Precizia trebuie să fie fp32 sau fp16.")
         if not torch.cuda.is_available():
@@ -50,7 +46,7 @@ class SegmentationPipeline:
         self.postprocessing = postprocessing
         self.preprocessing = preprocessing
         self.precision = precision
-        self.path = ENGINE_DIR / f"yolo26n-seg_{precision}.engine"
+        self.path = spec.engine(precision)
         self.logger = trt.Logger(trt.Logger.WARNING)
         self.runtime = trt.Runtime(self.logger)
         self.engine = self.runtime.deserialize_cuda_engine(self.path.read_bytes())
@@ -61,6 +57,12 @@ class SegmentationPipeline:
             raise RuntimeError("Nu putem crea contextul TensorRT.")
         self.stream = torch.cuda.Stream(device=0)
         self.stream.wait_stream(torch.cuda.current_stream(device=0))
+        self._bind_buffers(spec.output_shapes)
+        self.events = [torch.cuda.Event(enable_timing=True) for _ in range(4)]
+        self.stream.synchronize()
+
+    def _bind_buffers(self, expected):
+        """Allocate once and verify the model layout before processing any frames."""
         self.outputs = {}
         self.input_name = None
         inputs = 0
@@ -87,8 +89,8 @@ class SegmentationPipeline:
                     raise RuntimeError(f"Nu putem lega {name}")
         if inputs != 1:
             raise ValueError("Este necesară exact o intrare.")
-        self.events = [torch.cuda.Event(enable_timing=True) for _ in range(4)]
-        self.stream.synchronize()
+        if {k: tuple(t.shape) for k, t in self.outputs.items()} != expected:
+            raise ValueError(f"{self.path.name}: expected {expected}")
 
     @torch.inference_mode()
     def run(self, image):
@@ -116,34 +118,39 @@ class SegmentationPipeline:
         return boxes, masks, geometry, timing
 
 
-def main(output_dir=None):
+def main(output_dir=None, spec=RGB, precision=PRECISION, image_path=None):
     from ultralytics.engine.results import Results
-    from ultralytics.utils import YAML, ROOT as ULTRALYTICS_ROOT
 
-    image = cv2.imread(str(IMAGE_PATH))
+    if image_path is None:
+        image_path = IMAGE_PATH if spec == RGB else min(spec.frames.glob(f"{spec.sequence}-*.jpg"), default=None)
+        if image_path is None:
+            raise FileNotFoundError(spec.frames)
+    image = cv2.imread(str(image_path))
     if image is None:
-        raise FileNotFoundError(IMAGE_PATH)
-    pipeline = SegmentationPipeline(PRECISION, preprocessing=PREPROCESSING, postprocessing=POSTPROCESSING)
+        raise FileNotFoundError(image_path)
+    pipeline = SegmentationPipeline(precision, PREPROCESSING, POSTPROCESSING, spec)
     for _ in range(20):
         pipeline.run(image)
     boxes, masks, _, timing = pipeline.run(image)
-    names = YAML.load(ULTRALYTICS_ROOT / "cfg/datasets/coco.yaml")["names"]
-    result = Results(image, path=str(IMAGE_PATH), names=names,
+    result = Results(image, path=str(image_path), names=spec.names(),
                      boxes=boxes.cpu(), masks=masks.cpu())
     if output_dir is None:
-        output_dir = RESULTS_DIR / "pipeline" / f"{PRECISION}_pre_{PREPROCESSING}_post_{POSTPROCESSING}"
+        output_dir = spec.results / "pipeline" / f"{precision}_pre_{PREPROCESSING}_post_{POSTPROCESSING}"
     folder = output_dir.expanduser()
     folder.mkdir(parents=True, exist_ok=True)
-    image_path = folder / "image.jpg"
+    output_image = folder / "image.jpg"
     encoded, buffer = cv2.imencode(".jpg", result.plot())
     if not encoded:
-        raise RuntimeError(f"OpenCV nu a putut codifica imaginea JPEG pentru {image_path}.")
-    image_path.write_bytes(buffer.tobytes())
-    report = {"precision": PRECISION, "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING, "engine": str(pipeline.path),
-              "timing_single_frame": timing, "boxes_xyxy_score_class": boxes.cpu().tolist()}
+        raise RuntimeError(f"OpenCV nu a putut codifica imaginea JPEG pentru {output_image}.")
+    output_image.write_bytes(buffer.tobytes())
+    report = {
+        "engine": pipeline.path.relative_to(ROOT).as_posix(),
+        "precision": precision, "preprocessing": PREPROCESSING, "postprocessing": POSTPROCESSING,
+        "timing_single_frame": timing, "boxes_xyxy_score_class": boxes.cpu().tolist(),
+    }
     (folder / "image.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(f"Motor: {pipeline.path.name}; detecții: {len(boxes)}")
-    print(f"Imagine: {image_path}")
+    print(f"Imagine: {output_image}")
     print("Pentru comparația kernelului folosește benchmark_seg_cuda_preprocessing.py.")
     print("benchmark_seg_pipeline.py compara FP32/FP16 cu ambele kerneluri proprii activate.")
 
@@ -151,4 +158,8 @@ def main(output_dir=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Ruleaza segmentarea pe fotografia de test.")
     parser.add_argument("--output-dir", type=Path, help="Director pentru image.jpg si image.json.")
-    main(parser.parse_args().output_dir)
+    parser.add_argument("--model", choices=SEGMENTATION, default="rgb")
+    parser.add_argument("--precision", choices=("fp32", "fp16"), default=PRECISION)
+    parser.add_argument("--image", type=Path)
+    args = parser.parse_args()
+    main(args.output_dir, SEGMENTATION[args.model], args.precision, args.image)

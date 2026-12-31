@@ -1,5 +1,5 @@
 {
-  "engine": "D:\\FAC\\ANUL_3\\SEM_1\\SSC\\PROIECT_GITHUB\\Neural_Network_Acceleration_On_NVIDIA_Jetson\\models\\yolo26\\segment\\yolo26n-seg_fp32.engine",
+  "engine": "models/yolo26/segment/yolo26n-seg_fp32.engine",
   "tensorrt": "10.13.3.9",
   "torch": "2.6.0+cu124",
   "gpu": "NVIDIA GeForce GTX 1650",

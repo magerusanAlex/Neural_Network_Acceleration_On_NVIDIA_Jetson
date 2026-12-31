@@ -16,6 +16,7 @@ from preprocessing_seg_gpu import preprocess_gpu
 from postprocessing_seg import postprocess_seg
 
 from seg_pipeline import ENGINE_DIR
+from mask_metrics import compare_instances
 
 ENGINE_PATH = ENGINE_DIR / "yolo26n-seg_fp32.engine"
 
@@ -100,108 +101,6 @@ def print_difference(label, reference, candidate):
     print(f"  Diferență medie: {difference.mean():.9f}")
 
 
-def compare_instances(cpu_boxes, cpu_masks, gpu_boxes, gpu_masks):
-    print("\n--- COMPARAȚIE SEGMENTARE ---")
-    print(f"Detecții cu preprocesare CPU: {len(cpu_boxes)}")
-    print(f"Detecții cu preprocesare GPU: {len(gpu_boxes)}")
-
-    available = set(range(len(gpu_boxes)))
-    unmatched_cpu = []
-    measurements = []
-
-    # Asociere greedy: întâi obiectele CPU cu încredere mai mare.
-    # Asociem doar aceeași clasă și IoU chenar >= 0.5.
-    for i in np.argsort(-cpu_boxes[:, 4]):
-        reference = cpu_boxes[i]
-        best_j = None
-        best_iou = -1.0
-
-        for j in sorted(available):
-            candidate = gpu_boxes[j]
-
-            if int(reference[5]) != int(candidate[5]):
-                continue
-
-            top_left = np.maximum(reference[:2], candidate[:2])
-            bottom_right = np.minimum(reference[2:4], candidate[2:4])
-            intersection = np.prod(
-                np.maximum(bottom_right - top_left, 0)
-            )
-
-            reference_area = np.prod(
-                np.maximum(reference[2:4] - reference[:2], 0)
-            )
-            candidate_area = np.prod(
-                np.maximum(candidate[2:4] - candidate[:2], 0)
-            )
-
-            union = reference_area + candidate_area - intersection
-            box_iou = float(intersection / union) if union > 0 else 0.0
-
-            if box_iou > best_iou:
-                best_iou = box_iou
-                best_j = j
-
-        if best_j is None or best_iou < 0.5:
-            unmatched_cpu.append(int(i))
-            continue
-
-        available.remove(best_j)
-
-        mask_a = cpu_masks[i]
-        mask_b = gpu_masks[best_j]
-
-        intersection = np.count_nonzero(mask_a & mask_b)
-        union = np.count_nonzero(mask_a | mask_b)
-        mask_iou = intersection / union if union else 1.0
-
-        score_difference = abs(
-            float(reference[4]) - float(gpu_boxes[best_j, 4])
-        )
-        coordinate_difference = float(
-            np.abs(reference[:4] - gpu_boxes[best_j, :4]).max()
-        )
-
-        measurements.append(
-            (best_iou, mask_iou, score_difference, coordinate_difference)
-        )
-
-        print(
-            f"CPU[{i}] ↔ GPU[{best_j}] "
-            f"clasă={int(reference[5])} | "
-            f"IoU chenar={best_iou:.6f} | "
-            f"IoU mască={mask_iou:.6f} | "
-            f"dif. scor={score_difference:.6f}"
-        )
-
-    print(f"\nPerechi asociate: {len(measurements)}")
-    print(f"Detecții CPU fără pereche: {unmatched_cpu}")
-    print(f"Detecții GPU fără pereche: {sorted(available)}")
-
-    if measurements:
-        values = np.asarray(measurements)
-
-        print(f"IoU minim chenare: {values[:, 0].min():.6f}")
-        print(f"IoU mediu măști: {values[:, 1].mean():.6f}")
-        print(f"IoU minim măști: {values[:, 1].min():.6f}")
-        print(f"Diferență maximă scor: {values[:, 2].max():.6f}")
-        print(
-            "Diferență maximă coordonate în imaginea originală: "
-            f"{values[:, 3].max():.4f} pixeli"
-        )
-
-    return {
-        "cpu_count": len(cpu_boxes),
-        "gpu_count": len(gpu_boxes),
-        "unmatched_cpu": unmatched_cpu,
-        "unmatched_gpu": sorted(available),
-        # Fiecare rând: box_iou, mask_iou, diferență scor,
-        # diferență maximă coordonate.
-        "measurements": [
-            [float(value) for value in row]
-            for row in measurements
-        ],
-    }
 def save_mask_comparison(
     image, cpu_boxes, cpu_masks, gpu_boxes, gpu_masks,
     output_dir=None,
@@ -216,21 +115,13 @@ def save_mask_comparison(
     # Imaginea cu margini, în același spațiu ca măștile.
     _, background, _ = preprocess_cpu(image)
 
+    colors = {0: (0, 200, 0), 2: (255, 150, 0)}  # COCO person and car, BGR
+
     def draw_masks(boxes, masks):
         canvas = background.copy()
 
         for box, mask in zip(boxes, masks):
-            class_id = int(box[5])
-
-            # Aceeași culoare pentru aceeași clasă în ambele imagini.
-            # Culorile sunt BGR, conform OpenCV.
-            if class_id == 0:       # person
-                color = (0, 200, 0)
-            elif class_id == 2:     # car
-                color = (255, 150, 0)
-            else:
-                color = (0, 200, 255)
-
+            color = colors.get(int(box[5]), (0, 200, 255))
             color_array = np.asarray(color, dtype=np.float32)
 
             canvas[mask] = np.rint(
@@ -354,13 +245,12 @@ def main():
             candidate,
         )
 
-        # Exportul nostru raw de segmentare:
-        # 4 coordonate + 80 scoruri clase + 32 coeficienți mască.
-        if reference.shape == (1, 116, 8400):
+        if name == "output0":
+            mask_start = reference.shape[1] - 32
             for label, start, end in (
                 ("Coordonate chenare", 0, 4),
-                ("Scoruri clase", 4, 84),
-                ("Coeficienți măști", 84, 116),
+                ("Scoruri clase", 4, mask_start),
+                ("Coeficienți măști", mask_start, reference.shape[1]),
             ):
                 print_difference(
                     label,

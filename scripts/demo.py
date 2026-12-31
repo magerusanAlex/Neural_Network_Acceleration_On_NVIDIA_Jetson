@@ -12,29 +12,35 @@ from pathlib import Path
 import cv2
 import numpy as np
 import torch
-from ultralytics.utils import YAML, ROOT as ULTRA_ROOT
 
 import demo_ui as ui
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src/inference"))
 from benchmark_results import save_json, sha256
-from benchmark_seg_pipeline import (ENGINE_DIR, FRAMES_DIR, PREPROCESSING, POSTPROCESSING,
-                                    WEIGHTS, PyTorchReference, SegmentationPipeline)
+from model_config import SEGMENTATION, RGB
+from backends import artifacts_for, decode, pipeline_for, warmup
 
+THERMAL_SCENES = (
+    ("Termic 1", "4FRnNpmSmwktFJKjg", 745),
+    ("Termic 2", "5RSrbWYu9eokv5bvR", 99),
+    ("Termic 3", "6tLtjdkv5K5BuhB37", 0),
+)
 SCENES = (
     ("Trafic de zi", "msNEBxJE5PPDqenBM", 6393),
     ("Bulevard la amurg", "RMxN6a4CcCeLGu4tA", 0),
     ("Pietoni sub pasaj", "msNEBxJE5PPDqenBM", 7880),
 )
-WINDOW = "SSC | YOLO26n-seg"
+WINDOW = "YOLO26n-seg | GPU Inference"
 RATE = 25
 
 
 def select_clips(args):
-    dirs = [args.data_dir] if args.data_dir else [FRAMES_DIR, ROOT / "data/demo"]
+    spec = SEGMENTATION[args.model]
+    scenes = SCENES if spec == RGB else THERMAL_SCENES
+    dirs = [args.data_dir] if args.data_dir else [spec.frames, ROOT / "data/demo"]
     clips = {}
-    for name, sequence, first in SCENES[:args.clips]:
+    for name, sequence, first in scenes[:args.clips]:
         selected = {}
         for folder in dirs:
             for path in folder.glob(f"video-{sequence}-frame-*.jpg"):
@@ -48,28 +54,6 @@ def select_clips(args):
                                     "Copiază și data/demo sau folosește --data-dir cu setul FLIR complet.")
         clips[name] = [selected[n] for n in range(first, first+args.frames)]
     return clips
-
-
-def decode(path):
-    image = cv2.imread(str(path))
-    if image is None:
-        raise RuntimeError(f"Nu pot citi {path}")
-    return image
-
-
-def pipeline_for(key):
-    if key == "pytorch":
-        return PyTorchReference()
-    return SegmentationPipeline(key, preprocessing=PREPROCESSING, postprocessing=POSTPROCESSING)
-
-
-def warmup(pipeline, images, count, key):
-    for i in range(count):
-        pipeline.run(images[i % len(images)])
-    if key == "pytorch":
-        model = pipeline.model.predictor.model
-        if model.end2end or model.fp16:
-            raise RuntimeError("Referința PyTorch trebuie să fie FP32 cu NMS.")
 
 
 def times(timing, key):
@@ -140,7 +124,7 @@ def play_clip(pipeline, key, paths, name, position, names, args, writer):
 
 
 def play(args, clips, keys):
-    names = YAML.load(ULTRA_ROOT / "cfg/datasets/coco.yaml")["names"]
+    names = SEGMENTATION[args.model].names()
     writer = None
     if args.record:
         writer = cv2.VideoWriter(str(args.output / "demo.mp4"), cv2.VideoWriter_fourcc(*"mp4v"),
@@ -153,7 +137,7 @@ def play(args, clips, keys):
             if not writer:
                 show(ui.progress(args.gpu, "Pregătire", ui.LABELS[key],
                                  "Încarc modelul și pregătesc GPU-ul…", 0))
-            pipeline = pipeline_for(key)
+            pipeline = pipeline_for(key, SEGMENTATION[args.model])
             warmup(pipeline, [decode(next(iter(clips.values()))[0])], args.warmup, key)
             for pos, (name, paths) in enumerate(clips.items(), 1):
                 print(f"Video   {ui.LABELS[key]}   {name}", flush=True)
@@ -206,7 +190,7 @@ def measure(args, clips, keys):
         for rep in range(args.repeats):
             offset = rep % len(keys)
             for key in keys[offset:] + keys[:offset]:
-                pipeline = pipeline_for(key)
+                pipeline = pipeline_for(key, SEGMENTATION[args.model])
                 for name, paths in clips.items():
                     if args.gui:
                         show(ui.progress(args.gpu, "Benchmark fără afișare video", ui.LABELS[key],
@@ -233,13 +217,12 @@ def measure(args, clips, keys):
 @torch.inference_mode()
 def main(args):
     clips = select_clips(args)
-    artifacts = {p: ENGINE_DIR / f"yolo26n-seg_{p}.engine" for p in ("fp32", "fp16")}
-    if not args.trt_only:
-        artifacts = {"pytorch": WEIGHTS, **artifacts}
+    spec = SEGMENTATION[args.model]
+    artifacts = artifacts_for(spec, not args.trt_only)
     for path in artifacts.values():
         if not path.is_file():
             raise FileNotFoundError(f"Lipsește {path}")
-    keys = list(artifacts)
+    keys = ["fp32", "fp16"] if args.trt_only else ["pytorch", "fp32", "fp16"]
     args.gui = not (args.no_video or args.record)
     no_gui = any(line.strip().startswith("GUI:") and "NONE" in line
                  for line in cv2.getBuildInformation().splitlines())
@@ -266,7 +249,7 @@ def main(args):
         if not args.no_video:
             writer = play(args, clips, keys)
         results = measure(args, clips, keys)
-        report = {"gpu": args.gpu, "scenes": list(clips), "frames": args.frames,
+        report = {"model": args.model, "gpu": args.gpu, "scenes": list(clips), "frames": args.frames,
                   "repeats": args.repeats, "warmup": args.warmup,
                   "scope": "Decoded frame to synchronized GPU predictions, no display, batch 1, 640x640.",
                   "aggregation": "Mean and p95 of all frame latencies. FPS = 1000/mean_ms.",
@@ -306,6 +289,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=SEGMENTATION, default="rgb")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--no-video", action="store_true", help="Doar măsurători, fără fereastră.")
     mode.add_argument("--record", action="store_true", help="Creează demo.mp4 în loc de fereastră.")
@@ -314,7 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--warmup", type=int, default=30)
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--trt-only", action="store_true", help="Doar TensorRT FP32 și FP16.")
-    parser.add_argument("--data-dir", type=Path, help="Directorul complet FLIR video_rgb_test/data.")
+    parser.add_argument("--data-dir", type=Path, help="Directorul cu cadrele FLIR.")
     parser.add_argument("--output", type=Path, default=Path.home() / "demo_yolo26" /
                         datetime.now().strftime("%Y%m%d_%H%M%S"))
     args = parser.parse_args()

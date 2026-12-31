@@ -1,4 +1,5 @@
 """Verifica intrarile, bibliotecile si kernelurile inaintea construirii motoarelor."""
+import argparse
 import hashlib
 import json
 import platform
@@ -6,14 +7,19 @@ from pathlib import Path
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src/inference"))
+for folder in ("inference", "preprocessing", "postprocessing"):
+    sys.path.insert(0, str(ROOT / "src" / folder))
+
+from model_config import RGB, SEGMENTATION
 
 
-def check_inputs(paths, onnx, weights):
+def check_inputs(paths, spec):
     import cv2
     import numpy as np
 
-    reference = ROOT / "benchmarks/pc_gtx1650.json"
+    onnx, weights = spec.onnx, spec.weights
+    filename = "pc_gtx1650.json" if spec == RGB else "thermal_gtx1650.json"
+    reference = ROOT / "benchmarks" / filename
     identity = {"onnx_sha256": hashlib.sha256(onnx.read_bytes()).hexdigest(),
                 "weights_sha256": hashlib.sha256(weights.read_bytes()).hexdigest()}
     manifest = None
@@ -44,11 +50,12 @@ def check_inputs(paths, onnx, weights):
     return identity["onnx_sha256"]
 
 
-def check_engines(engine_dir, onnx_sha256):
+def check_engines(spec, onnx_sha256):
     for precision in ("fp32", "fp16"):
-        engine = engine_dir / f"yolo26n-seg_{precision}.engine"
+        engine = spec.engine(precision)
         build = engine.with_suffix(".build.json")
-        command = f"python3 scripts/build_engine.py --precision {precision}"
+        option = "" if spec == RGB else " --model thermal"
+        command = f"python3 scripts/build_engine.py{option} --precision {precision}"
         if not engine.is_file():
             print(f"Lipseste {engine.name}. Ruleaza {command}")
             continue
@@ -71,7 +78,7 @@ def check_engines(engine_dir, onnx_sha256):
         print(f"{engine.name}: metadatele disponibile corespund.")
 
 
-def main():
+def main(spec=RGB):
     print(f"Platforma: {platform.platform()} ({platform.machine()})")
     print(f"Python: {sys.version.split()[0]}")
     release = Path("/etc/nv_tegra_release")
@@ -93,29 +100,29 @@ def main():
     import torchvision
     from torchvision.ops import nms
 
-    from benchmark_seg_pipeline import ONNX, SEQUENCE_ID, WEIGHTS, get_frames
+    from flir_frames import get_frames
     from postprocessing_seg_fused import resize_threshold_crop
     from preprocessing_seg_cpu import IMAGE_PATH
     from preprocessing_seg_fused import preprocess_fused
-    from seg_pipeline import ENGINE_DIR
 
-    for path in (ONNX, WEIGHTS, IMAGE_PATH):
+    paths = get_frames(spec.frames, spec.sequence)
+    image_path = IMAGE_PATH if spec == RGB else paths[0]
+    for path in (spec.onnx, spec.weights, image_path):
         if not path.is_file() or path.stat().st_size == 0:
             raise FileNotFoundError(path)
 
-    paths = get_frames()
-    print(f"Secventa: {SEQUENCE_ID}, {len(paths)} cadre")
+    print(f"Secventa: {spec.sequence}, {len(paths)} cadre")
     print(f"Primul: {paths[0].name}")
     print(f"Ultimul: {paths[-1].name}")
-    onnx_sha256 = check_inputs(paths, ONNX, WEIGHTS)
-    print(f"Directorul motoarelor: {ENGINE_DIR}")
-    check_engines(ENGINE_DIR, onnx_sha256)
+    onnx_sha256 = check_inputs(paths, spec)
+    print(f"Directorul motoarelor: {spec.engine_dir}")
+    check_engines(spec, onnx_sha256)
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA nu este disponibila in PyTorch.")
 
-    image = cv2.imread(str(IMAGE_PATH))
+    image = cv2.imread(str(image_path))
     if image is None:
-        raise RuntimeError(f"OpenCV nu poate deschide {IMAGE_PATH}")
+        raise RuntimeError(f"OpenCV nu poate deschide {image_path}")
     with torch.inference_mode():
         tensor, _ = preprocess_fused(image)
         if tuple(tensor.shape) != (1, 3, 640, 640) or not tensor.is_cuda:
@@ -137,7 +144,9 @@ def main():
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=SEGMENTATION, default="rgb")
     try:
-        main()
+        main(SEGMENTATION[parser.parse_args().model])
     except Exception as error:
         sys.exit(f"Verificare Jetson esuata: {type(error).__name__}: {error}")

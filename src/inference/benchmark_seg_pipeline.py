@@ -3,10 +3,8 @@ import argparse
 import json
 import os
 import platform
-import re
 import subprocess
 import sys
-import time
 import traceback
 from contextlib import redirect_stdout
 from datetime import datetime
@@ -21,88 +19,27 @@ import ultralytics
 
 from benchmark_results import (Progress, atomic_file, export_results, output_lock,
                                read_prediction, save_json, sha256)
-from seg_pipeline import ENGINE_DIR, PLATFORM_TAG, ROOT, RESULTS_DIR, SegmentationPipeline
-from compare_seg_preprocessing import compare_instances
+from flir_frames import get_frames
+from model_config import RGB, ROOT, SEGMENTATION
+from seg_pipeline import PREPROCESSING, POSTPROCESSING
+from backends import artifacts_for, decode, pipeline_for, warmup
+from mask_metrics import compare_instances
 
-PREPROCESSING = "fused"
-POSTPROCESSING = "fused"
-OUTPUT_DIR = RESULTS_DIR / "benchmark" / f"pre_{PREPROCESSING}_post_{POSTPROCESSING}"
-USB_FRAMES = ROOT / "data/video"
-FRAMES_DIR = USB_FRAMES if USB_FRAMES.is_dir() else ROOT / "data/raw/flir_adas_v2/video_rgb_test/data"
-SEQUENCE_ID = "video-msNEBxJE5PPDqenBM"
 MAX_FRAMES = 150
 WARMUP = 30
 REPEATS = 3
 MIB = 1024 ** 2
 
-MODEL_DIR = ENGINE_DIR if PLATFORM_TAG == "windows" else ENGINE_DIR.parent
-WEIGHTS = MODEL_DIR / "yolo26n-seg.pt"
-ONNX = MODEL_DIR / "yolo26n-seg.onnx"
-
-
-def get_frames(folder=FRAMES_DIR, sequence=SEQUENCE_ID, limit=MAX_FRAMES):
-    pattern = re.compile(rf"^{re.escape(sequence)}-frame-(\d+)-")
-    frames = []
-    for path in folder.iterdir():
-        match = pattern.match(path.name)
-        if path.is_file() and match and path.suffix.lower() in {".jpg", ".jpeg", ".png"}:
-            frames.append((int(match.group(1)), path))
-    frames.sort()
-    selected = frames[:limit]
-    if len(selected) != limit:
-        raise RuntimeError(f"{folder}: {len(selected)}/{limit} cadre gasite pentru {sequence}.")
-    if len({number for number, _ in selected}) != limit:
-        raise RuntimeError(f"Numere duplicate in secventa {sequence}.")
-    return [path for _, path in selected]
-
-
-class PyTorchReference:
-    def __init__(self):
-        from ultralytics import YOLO
-
-        self.path = WEIGHTS
-        self.model = YOLO(str(self.path), task="segment")
-        # Aceeasi iesire raw ca in exportul ONNX, inclusiv pe versiuni mai vechi.
-        if hasattr(self.model.model, "end2end"):
-            self.model.model.end2end = False
-
-    def run(self, image):
-        start = time.perf_counter()
-        result = self.model.predict(
-            image, imgsz=640, rect=False, device=0, nms=None,
-            conf=0.25, iou=0.7, max_det=300, retina_masks=False,
-            save=False, verbose=False,
-        )[0]
-        torch.cuda.synchronize(0)
-        timing = {"pipeline_wall_ms": (time.perf_counter() - start) * 1000}
-        timing.update({f"{key}_ultralytics_ms": float(result.speed[key])
-                       for key in ("preprocess", "inference", "postprocess")})
-        return result.boxes.data, result.masks, None, timing
-
 
 @torch.inference_mode()
-def worker(backend, repeat, paths, output_dir, warmup):
+def worker(backend, repeat, paths, output_dir, warmup_count, spec):
     torch.cuda.set_device(0)
     torch.backends.cuda.matmul.allow_tf32 = False
     torch.backends.cudnn.allow_tf32 = False
-    images = []
-    for path in paths:
-        image = cv2.imread(str(path))
-        if image is None:
-            raise RuntimeError(f"OpenCV nu poate deschide {path}")
-        images.append(image)
-    if backend == "pytorch":
-        pipeline = PyTorchReference()
-    else:
-        pipeline = SegmentationPipeline(backend, preprocessing=PREPROCESSING,
-                                        postprocessing=POSTPROCESSING)
-    print(f"Incalzire: {warmup} cadre. Masurare: {len(images)} cadre.", flush=True)
-    for i in range(warmup):
-        pipeline.run(images[i % len(images)])
-    if backend == "pytorch":
-        model = pipeline.model.predictor.model
-        if model.fp16 or model.end2end:
-            raise RuntimeError("Referinta PyTorch necesita FP32 si capul raw (cu NMS).")
+    images = [decode(path) for path in paths]
+    pipeline = pipeline_for(backend, spec)
+    print(f"Warmup: {warmup_count}, measured: {len(images)} frames", flush=True)
+    warmup(pipeline, images, warmup_count, backend)
     torch.cuda.reset_peak_memory_stats(0)
     process = psutil.Process()
     rss_peak = process.memory_info().rss
@@ -129,7 +66,7 @@ def worker(backend, repeat, paths, output_dir, warmup):
         memory.update(engine_file_mib=pipeline.path.stat().st_size / MIB,
                       trt_context_device_mib=context_bytes / MIB)
     report = {
-        "backend": backend, "repeat": repeat, "frames": len(paths), "warmup": warmup,
+        "backend": backend, "repeat": repeat, "frames": len(paths), "warmup": warmup_count,
         "timings_ms": timings, "pipeline_fps": 1000 / timings["pipeline_wall_ms"]["mean"],
         "memory": memory,
         "environment": {"gpu": torch.cuda.get_device_name(0), "torch": torch.__version__,
@@ -142,25 +79,30 @@ def worker(backend, repeat, paths, output_dir, warmup):
     folder.mkdir(parents=True, exist_ok=True)
     save_json(folder / f"run_{repeat}.json", report)
     if repeat == 1:
-        quality = folder / "predictions"
-        quality.mkdir(exist_ok=True)
-        print(f"Salvez {len(images)} predictii pentru {backend}...", flush=True)
-        for index, image in enumerate(images):
-            boxes, masks, _, _ = pipeline.run(image)
-            if masks is None:
-                mask_array = np.empty((0, 640, 640), dtype=bool)
-            else:
-                if backend == "pytorch":
-                    masks = masks.data
-                mask_array = masks.cpu().numpy().astype(bool, copy=False)
-            if mask_array.shape != (len(boxes), 640, 640):
-                raise RuntimeError(f"{backend}: forma mastilor nu corespunde intrarii 640x640.")
-            with atomic_file(quality / f"frame_{index:04d}.npz") as stream:
-                np.savez_compressed(stream, boxes=boxes.cpu().numpy(),
-                                    masks=np.packbits(mask_array),
-                                    mask_shape=np.array(mask_array.shape))
+        save_predictions(pipeline, images, folder, backend)
     print(f"{backend} run {repeat}: {report['pipeline_fps']:.2f} FPS, "
           f"{timings['pipeline_wall_ms']['mean']:.3f} ms", flush=True)
+
+
+def save_predictions(pipeline, images, folder, backend):
+    """Run separately to exclude mask packing and disk writes from timings."""
+    quality = folder / "predictions"
+    quality.mkdir(exist_ok=True)
+    print(f"Salvez {len(images)} predictii pentru {backend}...", flush=True)
+    for index, image in enumerate(images):
+        boxes, masks, _, _ = pipeline.run(image)
+        if masks is None:
+            mask_array = np.empty((0, 640, 640), dtype=bool)
+        else:
+            if backend == "pytorch":
+                masks = masks.data
+            mask_array = masks.cpu().numpy().astype(bool, copy=False)
+        if mask_array.shape != (len(boxes), 640, 640):
+            raise RuntimeError(f"{backend}: forma mastilor nu corespunde intrarii 640x640.")
+        with atomic_file(quality / f"frame_{index:04d}.npz") as stream:
+            np.savez_compressed(stream, boxes=boxes.cpu().numpy(),
+                                masks=np.packbits(mask_array),
+                                mask_shape=np.array(mask_array.shape))
 
 
 def compare_quality(paths, output_dir, reference, candidate, file_stem):
@@ -224,20 +166,21 @@ def summarize_runs(output_dir, backend, repeats):
 
 
 def make_session(args, paths):
-    artifacts = {p: ENGINE_DIR / f"yolo26n-seg_{p}.engine" for p in ("fp32", "fp16")}
-    if args.with_pytorch:
-        artifacts["pytorch"] = WEIGHTS
-    missing = [str(path) for path in (ONNX, *artifacts.values()) if not path.is_file()]
+    spec = SEGMENTATION[args.model]
+    artifacts = artifacts_for(spec, args.with_pytorch)
+    missing = [str(path) for path in (spec.onnx, *artifacts.values()) if not path.is_file()]
     if missing:
         raise SystemExit("Fisiere lipsa:\n" + "\n".join(missing))
     protocol = {"sequence": args.sequence, "repeats": args.repeats, "warmup": args.warmup,
                 "imgsz": 640, "batch": 1, "conf": 0.25, "iou": 0.7, "max_det": 300,
                 "tf32": False, "pytorch_head": "raw", "trt_preprocessing": PREPROCESSING,
                 "trt_postprocessing": POSTPROCESSING, "backends": list(artifacts)}
+    if spec != RGB:
+        protocol.update(model=args.model, classes=list(spec.names().values()))
     return {
         "protocol": protocol,
         "frame_manifest": [{"file": p.name, "sha256": sha256(p)} for p in paths],
-        "onnx_sha256": sha256(ONNX),
+        "onnx_sha256": sha256(spec.onnx),
         "artifacts": {name: sha256(path) for name, path in artifacts.items()},
         "versions": {"platform": platform.platform(), "python": platform.python_version(),
                      "torch": str(torch.__version__), "tensorrt": trt.__version__,
@@ -264,7 +207,7 @@ def run_jobs(args, progress, log):
             print(f"Pornesc {label}", flush=True)
             print(f"\n{datetime.now().isoformat()} {label}", file=log, flush=True)
             command = [sys.executable, "-u", str(Path(__file__).resolve()),
-                       "--worker", backend, str(repeat), "--sequence", args.sequence,
+                       "--model", args.model, "--worker", backend, str(repeat), "--sequence", args.sequence,
                        "--frames-dir", str(args.frames_dir), "--frames", str(args.frames),
                        "--warmup", str(args.warmup), "--output", str(progress.folder)]
             try:
@@ -361,8 +304,9 @@ def main(args, paths, output_dir):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Benchmark YOLO26n-seg")
     parser.add_argument("--with-pytorch", action="store_true", help="Adauga referinta PyTorch FP32.")
-    parser.add_argument("--sequence", default=SEQUENCE_ID)
-    parser.add_argument("--frames-dir", type=Path, default=FRAMES_DIR)
+    parser.add_argument("--model", choices=SEGMENTATION, default="rgb")
+    parser.add_argument("--sequence")
+    parser.add_argument("--frames-dir", type=Path)
     parser.add_argument("--frames", type=int, default=MAX_FRAMES)
     parser.add_argument("--warmup", type=int, default=WARMUP)
     parser.add_argument("--repeats", type=int, default=REPEATS)
@@ -371,11 +315,14 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if min(args.frames, args.warmup, args.repeats) < 1:
         parser.error("--frames, --warmup si --repeats trebuie sa fie pozitive.")
-    args.frames_dir = args.frames_dir.resolve()
-    folder = OUTPUT_DIR.with_name(OUTPUT_DIR.name + "_with_pytorch") if args.with_pytorch else OUTPUT_DIR
+    spec = SEGMENTATION[args.model]
+    args.sequence = args.sequence or spec.sequence
+    args.frames_dir = (args.frames_dir or spec.frames).resolve()
+    default_dir = spec.results / "benchmark" / f"pre_{PREPROCESSING}_post_{POSTPROCESSING}"
+    folder = default_dir.with_name(default_dir.name + "_with_pytorch") if args.with_pytorch else default_dir
     output_dir = (args.output or folder).resolve()
     paths = get_frames(args.frames_dir, args.sequence, args.frames)
     if args.worker:
-        worker(args.worker[0], int(args.worker[1]), paths, output_dir, args.warmup)
+        worker(args.worker[0], int(args.worker[1]), paths, output_dir, args.warmup, spec)
     else:
         main(args, paths, output_dir)

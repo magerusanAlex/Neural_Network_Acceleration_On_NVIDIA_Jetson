@@ -1,9 +1,3 @@
-
-# ============================================================
-# SSC P3 - Neural Network Acceleration on NVIDIA Jetson
-# PyTorch | YOLO | ONNX | TensorRT | CUDA | FLIR ADAS
-# ============================================================
-
 # 1. Python virtual environments
 .venv/
 venv/
@@ -102,12 +96,9 @@ benchmarks/cache/
 CMakeFiles/
 CMakeCache.txt
 cmake-build-*/
-*.pt
 
-# Sample images
-data/samples/
 # Thermal training data and local runtime configuration
 /training/dataset/
 /training/runtime/
-/Antrenare_SSC/
+/Antrenare_*/
 /Termic_v2_pentru_adnotare/

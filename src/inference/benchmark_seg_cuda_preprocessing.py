@@ -10,7 +10,7 @@ import numpy as np
 import torch
 
 from seg_pipeline import ROOT, RESULTS_DIR, SegmentationPipeline
-from benchmark_seg_pipeline import get_frames
+from flir_frames import get_frames
 from compare_seg_preprocessing import compare_instances, save_mask_comparison
 from preprocessing_seg_gpu import preprocess_gpu
 from preprocessing_seg_fused import preprocess_fused, SOURCE
@@ -126,7 +126,7 @@ def main():
         values = np.asarray(pairs)
         quality.update(mask_iou_mean=float(values[:, 1].mean()), mask_iou_min=float(values[:, 1].min()),
                        coordinate_difference_max=float(values[:, 3].max()))
-    report = {"engine": str(pipeline.path), "gpu": torch.cuda.get_device_name(0),
+    report = {"engine": pipeline.path.relative_to(ROOT).as_posix(), "gpu": torch.cuda.get_device_name(0),
               "torch_version": torch.__version__, "kernel_sha256": hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
               "settings": {"frames": len(paths), "repeats": REPEATS, "warmup": WARMUP,
                            "precision": "fp32", "compile_fmad": False, "tf32": False},
